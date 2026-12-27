@@ -1,0 +1,156 @@
+namespace port;
+
+@derive(std.Json)
+struct Manifest {
+    source: str, sha256: str, functions: Vec<str>, types: str,
+    original: Vec<str>, build: Vec<str>, run: Vec<str>, version: Vec<str>, android: Vec<str>,
+    tolerance: f64 = 0.0
+}
+
+@derive(std.Json)
+struct Recording { sha256: str, inputs: str, answers: str, original: Vec<str> }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+struct Create { unit: str, source: str, functions: Vec<str>, types: str }
+
+fn create(work: str, src: str, a: Create) -> str needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    if !id(a.unit) || a.functions.len() == 0 { fail Stop { why: "expected unit, functions" } }
+    let dir = "$work/${a.unit}"
+    let code = "namespace unit;\n"
+    for name in a.functions {
+        if !id(name) { fail Stop { why: "invalid function" } }
+        code.push("fn $name(input: std.json.Value) -> std.json.Value { // PORT_STUB\n    input.clone()\n}\n")
+    }
+    let m = Manifest {
+        source: a.source.clone(), sha256: digest(read(checked(src,a.source)?)?), functions: a.functions.clone(), types: a.types.clone(),
+        original: [], build: ["blood","build","unit.main","-o","unit.exe"], run: ["./unit.exe"],
+        version: ["blood","--version"], android: ["blood","build","unit","--target","android-arm64","--emit","cdylib","--emit-header","unit.h","-o","libunit.so"]
+    }
+    std.sys.Fs.create_dir(dir)?
+    save("$dir/manifest.json", std.json.encode(m))?
+    save("$dir/package.blood", r#"Package { name: "unit", entry: "unit.main", caps: [.Stdio] }"#)?
+    save("$dir/unit.blood", code)?
+    save("$dir/cases.jsonl","")?
+    save("$dir/fuzz.jsonl","")?
+    "Created $dir. Set original in manifest.json, implement unit.main, replace PORT_STUB functions and add cases."
+}
+
+fn fuzz(templates: str) -> str fails { Stop } {
+    let s = ""
+    let state = 1729u64
+    for line in std.text.lines(templates) {
+        if line == "" { continue }
+        if !std.text.contains(line,"@int") { fail Stop { why: "expected @int template" } }
+        for i in 0..20 {
+            state = (state * 48271) % 2147483647
+            let n = if i < 4 { [0u64,1,8,255][i] } else { state % 256 }
+            s.push(std.text.replace(line,"@int","$n"))
+            s.push("\n")
+            if s.len() > 1048576 { fail Stop { why: "too many generated cases" } }
+        }
+    }
+    s
+}
+
+fn timing(dir: str, argv: Vec<str>, input: str) -> str needs { std.sys.Process, std.sys.Clock } fails { Stop, std.sys.IoError } {
+    let _ = invoke(dir,argv,input)?
+    let times: Vec<u64> = Vec.new()
+    for _ in 0..5 {
+        let start = std.sys.Clock.now()
+        let _ = invoke(dir,argv,input)?
+        times.push((std.sys.Clock.now() - start) / 1000)
+    }
+    times.sort_u64()
+    "median ${times[2]} us [${times[0]}, ${times[4]}]"
+}
+
+fn verify(dir: str, m: Manifest, hash: str, op: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
+    let why = ""
+    if m.tolerance < 0.0 || !m.tolerance.is_finite() { fail Stop { why: "invalid tolerance" } }
+    if m.functions.len() == 0 { fail Stop { why: "empty function list" } }
+    if hash != m.sha256 { why.push(" source hash changed;") }
+    let version = invoke(dir,m.version,"")?
+    if !std.text.starts_with(version,"blood 0.0.24 ") { why.push(" compiler version differs;") }
+    if op == "android_build" {
+        if why != "" { fail Stop { why } }
+        let _ = invoke(dir,m.android,"")?
+        let size = std.sys.Fs.stat("$dir/libunit.so")?.len
+        return "android-arm64 libunit.so $size bytes, not run on a device. See unit.h. JNI example: JNIEXPORT jint JNICALL Java_demo_Port_probe(JNIEnv* env,jobject self,jint x){return port_probe(x);} Kotlin: package demo / object Port { external fun probe(x:Int):Int }"
+    }
+    let generated = op == "fuzz"
+    let input = if generated { fuzz(read("$dir/fuzz.jsonl")?)? } else { read("$dir/cases.jsonl")? }
+    let cases = std.text.lines(input)
+    if cases.len() == 0 || input == "" { why.push(" no cases;") }
+    let covered: Vec<str> = Vec.new()
+    for line in cases {
+        let v = std.json.Value.parse(line)?
+        let .Some(f) = v.get_view("function") else { fail Stop { why: "missing function" } }
+        let .Some(name) = f.as_str() else { fail Stop { why: "invalid function" } }
+        let known = false
+        for key in m.functions { if name == key { known = true } }
+        if !known { fail Stop { why: "unknown function $name" } }
+        covered.push(name.clone())
+    }
+    if op == "gate" {
+        for name in m.functions {
+            let found = false
+            for k in covered { if k == name { found = true } }
+            if !found { why.push(" no cases for $name;") }
+        }
+        for file in std.sys.Fs.list(dir)? {
+            if std.text.ends_with(file.name,".blood") {
+                let code = read("$dir/${file.name}")?
+                if std.text.contains(code,"PORT_STUB") || std.text.contains(code,"todo(") { why.push(" stub in ${file.name};") }
+            }
+        }
+    }
+    let path = "$dir/recording.json"
+    if !generated && op != "record" && !std.sys.Fs.exists(path)? { why.push(" no recording;") }
+    if why != "" { fail Stop { why: "unfinished:$why" } }
+    let expected = if generated || op == "record" {
+        invoke(dir,m.original,input)?
+    } else {
+        let rec = std.json.decode<Recording>(read(path)?)?
+        if rec.sha256 != hash || rec.inputs != digest(input) || std.json.encode(rec.original) != std.json.encode(m.original) {
+            fail Stop { why: "unfinished: recording source, inputs or command changed" }
+        }
+        rec.answers.clone()
+    }
+    let answers = std.text.lines(expected)
+    if answers.len() != cases.len() { fail Stop { why: "wrong original answer count ${answers.len()} for ${cases.len()} cases" } }
+    for line in answers { let _ = std.json.Value.parse(line)? }
+    if op == "record" {
+        let rec = Recording { sha256: hash.clone(), inputs: digest(input), answers: expected.clone(), original: m.original.clone() }
+        let data = std.json.encode(rec)
+        if data.len() > 4194304 { fail Stop { why: "recording too large" } }
+        save(path,data)?
+        return "Recorded ${cases.len()} cases, SHA-256 $hash"
+    }
+    let _ = invoke(dir,m.build,"")?
+    let actual = std.text.lines(invoke(dir,m.run,input)?)
+    if actual.len() != cases.len() { fail Stop { why: "wrong port answer count ${actual.len()}" } }
+    let errors = 0u64
+    let detail = ""
+    for i in 0..cases.len() {
+        if !equal(std.json.Value.parse(answers[i])?, std.json.Value.parse(actual[i])?,m.tolerance) {
+            errors += 1
+            if errors <= 3 { detail.push("\ninput ${cases[i]} expected ${answers[i]} actual ${actual[i]}") }
+        }
+    }
+    let stats = "${cases.len()} cases, $errors differences$detail"
+    if errors > 0 { fail Stop { why: "unfinished: $stats" } }
+    if op == "bench" {
+        let j = timing(dir,m.original,input)?
+        let b = timing(dir,m.run,input)?
+        return "$stats. PC time is not phone time. Process + batch, warm-up 1, n=5, min/max. Original $j, Blood $b"
+    }
+    if op == "gate" { return "finished: $stats" }
+    stats
+}
+
+test "fixed generator includes edges" {
+    let s = fuzz("@int")?
+    assert std.text.starts_with(s,"0\n1\n8\n255\n")
+    assert s == fuzz("@int")?
+}
+

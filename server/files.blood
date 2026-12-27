@@ -1,0 +1,83 @@
+namespace port;
+
+fn id(s: str) -> bool {
+    if s.len() == 0 || s.len() > 64 { return false }
+    for i in 0..s.len() {
+        let b = std.text.ascii_lower(s.byte(i))
+        if !(b >= 97 && b <= 122 || b == 95 || i > 0 && b >= 48 && b <= 57) { return false }
+    }
+    true
+}
+
+fn safe(s: str) -> bool {
+    if s == "" || s == "." || s == ".." || std.text.ends_with(s, ".") || std.text.ends_with(s, " ") { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 32 || b == 58 || b == 92 || b == 47 { return false }
+    }
+    let base = std.text.ascii_lower_str(std.text.split(s, ".")[0])
+    for v in ["nul","con","prn","aux","com","lpt"] { if base == v || (v == "com" || v == "lpt") && base.len() == 4 && std.text.starts_with(base,v) && base.byte(3) >= 48 && base.byte(3) <= 57 { return false } }
+    true
+}
+
+fn checked(root: str, rel: str) -> str needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    let p = root.clone()
+    if rel == "." { return p }
+    for part in std.text.split(rel, "/") {
+        if !safe(part) { fail Stop { why: "unsafe path" } }
+        p.push("/$part")
+        if std.sys.Fs.lstat(p)?.kind is .Symlink { fail Stop { why: "link refused" } }
+    }
+    p
+}
+
+fn read(p: str) -> str needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    let st = std.sys.Fs.lstat(p)?
+    if !(st.kind is .File) || st.len > 4194304 { fail Stop { why: "expected regular file up to 4 MiB: $p" } }
+    std.bytes.to_str(std.sys.Fs.read(p)?) catch { _ => fail Stop { why: "invalid UTF-8: $p" } }
+}
+
+fn save(p: str, s: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(p, raw(s).view_of())?
+}
+
+fn inspect(s: str) -> str {
+    let flags = ""
+    for token in ["android.","compose.","suspend ","coroutines","java.io","std::fs","File(","http","socket","reflect","Double","f64","String","Unicode","import ","export ","require(","module.exports","node:","async ","await ","=>","Object.","...","RegExp","/g","Number","Math.","JSON.",".length","charAt","[", "fetch("] {
+        if std.text.contains(s,token) { flags.push(" $token") }
+    }
+    flags.push(" | functions")
+    for line in std.text.lines(s) {
+        for prefix in ["fun ", "fn ", "function ", "const "] {
+            let parts = std.text.split(line,prefix)
+            if parts.len() < 2 || prefix == "const " && !std.text.contains(line,"=>") { continue }
+            let name = std.text.split(std.text.split(parts[1],"(")[0]," ")[0]
+            if id(name) { flags.push(" $name") }
+        }
+    }
+    flags
+}
+
+fn walk(p: str, depth: u64, mut report: str) needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    if depth > 24 || report.len() > 200000 { fail Stop { why: "survey a smaller folder" } }
+    for entry in std.sys.Fs.list(p)? {
+        let n = entry.name
+        if !safe(n) || entry.hidden || n == "build" || n == "target" || n == "node_modules" { continue }
+        let file = "$p/$n"
+        if entry.kind is .Dir { walk(file, depth + 1, mut report)? }
+        if !(entry.kind is .File) { continue }
+        for ext in [".kt",".rs",".js",".cjs",".mjs",".ts"] {
+            if std.text.ends_with(n,ext) {
+                let s = read(file)?
+                report.push("\n$file ${s.len()} bytes${inspect(s)}")
+            }
+        }
+    }
+}
+
+test "reject traversal and alternate streams" {
+    for s in ["..","a/b","a\\b","C:","nul.txt",".. "] { assert !safe(s) }
+    assert safe("compose")
+    assert std.text.contains(inspect("export async function launch() {}"), "launch")
+}
+

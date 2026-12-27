@@ -1,0 +1,46 @@
+namespace port;
+
+struct Stop { why: str }
+
+fn raw(s: str) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str(s)
+    b
+}
+
+fn digest(s: str) -> str { std.enc.hex_32(std.crypto.sha256(raw(s).view_of())) }
+
+fn invoke(dir: str, argv: Vec<str>, input: str) -> str needs { std.sys.Process } fails { Stop, std.sys.IoError } {
+    if argv.len() == 0 || argv[0] == "" { fail Stop { why: "missing manifest command" } }
+    let cmd = std.sys.command(argv[0])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i]) }
+    cmd.cwd = dir.clone()
+    cmd.timeout_ns = 60000000000
+    if input == "" {
+        let out = std.sys.run_bytes(cmd, 262144)?
+        if out.timed_out || out.truncated { fail Stop { why: "timeout or compiler output limit" } }
+        if !(out.status is .Code(0)) {
+            let detail = std.sys.decode_utf8_lossy(out.stderr)
+            fail Stop { why: "command failed: $detail" }
+        }
+        return std.sys.decode_utf8_lossy(out.stdout)
+    }
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stderr = .Null
+    opts.own_group = true
+    let child = std.sys.spawn_io(cmd, opts)?
+    let out = std.bytes.Bytes.new()
+    try {
+        child.write_all(raw(input).view_of())?
+        child.close_stdin()
+        while child.read_stdout_some(mut out)? > 0 {
+            if out.len() > 4194304 { fail Stop { why: "runner output limit" } }
+        }
+    } catch {
+        Stop { why } => { child.abort(); fail Stop { why } },
+        std.sys.IoError { .. } => { child.abort(); fail Stop { why: "runner timed out or pipe failed" } },
+    }
+    if !(child.close_exit()? is .Code(0)) { fail Stop { why: "runner failed" } }
+    std.bytes.to_str(out.into_vec()) catch { _ => fail Stop { why: "runner output is not UTF-8" } }
+}
+
