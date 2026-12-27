@@ -1,10 +1,29 @@
 namespace unit;
 
-pub fn main() -> u8 needs { std.sys.Stdio } {
+fn bench(lines: Vec<str>) needs { std.sys.Clock, std.sys.Stdio } fails { std.json.Bad, std.sys.IoError } {
+    let cases: Vec<Input> = Vec.new()
+    for i in 1..lines.len() { cases.push(prepare(lines[i])?) }
+    for pass in 0..6 {
+        let start = std.sys.Clock.now()
+        for _ in 0..1000 {
+            for c in cases { consume(calculate(c)) }
+        }
+        let elapsed = std.sys.Clock.now() - start
+        if pass > 0 { std.sys.Stdio.write_out("$elapsed\n")? }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Clock } {
     try {
         let bytes = std.sys.Stdio.read_all_bytes(4194304)?
-        let input = std.bytes.to_str(bytes.into_vec())?
-        for line in std.text.lines(input) { let s = answer(line)?; std.sys.Stdio.write_out("$s\n")? }
+        let lines = std.text.lines(std.bytes.to_str(bytes.into_vec())?)
+        if lines.len() > 0 && lines[0] == r#"{"$bench":1000}"# { bench(lines)? }
+        else {
+            for line in lines {
+                let s = try { encode(calculate(prepare(line)?)) } catch { std.json.Bad { .. } => r#"{"error":"InvalidInput"}"# }
+                std.sys.Stdio.write_out("$s\n")?
+            }
+        }
         0
-    } catch { _ => { std.sys.Stdio.eprintln("invalid case"); 1 } }
+    } catch { _ => { std.sys.Stdio.eprintln("runner I/O or benchmark failure"); 1 } }
 }

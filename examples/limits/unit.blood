@@ -42,7 +42,12 @@ fn group(src: std.json.Value, cls: str, lo: u64, highs: [u64;4], defaults: [u64;
     out.finish()
 }
 
-fn sanitize(src: std.json.Value) -> str {
+struct Input { raw: std.json.Value }
+fn consume(a: std.json.Value) { let _ = a.len().black_box() }
+fn encode(a: std.json.Value) -> str { a.encode() }
+
+fn calculate(c: Input) -> std.json.Value {
+    let src = c.raw
     let out = std.json.object()
     out.push("READ",group(src,"READ",2,[40,48,60,100],[10,12,12,20],6))
     out.push("WRITE",group(src,"WRITE",1,[20,20,30,50],[4,4,6,10],2))
@@ -52,17 +57,16 @@ fn sanitize(src: std.json.Value) -> str {
     out.push("loopContinueTimeoutSec",std.json.Value.from_u64(limit(src,"loopContinueTimeoutSec",10,300,60)))
     out.push("subagentMaxDepth",std.json.Value.from_u64(limit(src,"subagentMaxDepth",1,5,3)))
     out.push("subagentMaxParallel",std.json.Value.from_u64(limit(src,"subagentMaxParallel",1,8,4)))
-    out.finish().encode()
+    out.finish()
 }
 
-fn answer(line: str) -> str fails { std.json.Bad } {
+fn prepare(line: str) -> Input fails { std.json.Bad } {
     let args = field(std.json.Value.parse(line)?,"args")
-    let .Some(v) = args.at_view(0) else { return sanitize(.Null) }
-    sanitize(v)
+    let .Some(v) = args.at_view(0) else { return Input { raw: .Null } }
+    Input { raw: v.to_owned() }
 }
 
 test "floor positive fractions and clamp" {
     assert clamp(34.99,30,400,120) == 34
     assert clamp(-1.0,30,400,120) == 30
 }
-

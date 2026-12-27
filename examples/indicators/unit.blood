@@ -1,7 +1,7 @@
 namespace unit;
 
 @derive(std.Json)
-struct Series {
+struct Input {
     function: str, values: Vec<f64>, period: u64,
     slow: u64 = 26, signal: u64 = 9, side: str = "LONG",
     high: Vec<f64> = [], low: Vec<f64> = []
@@ -9,6 +9,28 @@ struct Series {
 
 @derive(std.Json, Copy)
 struct Triple { macd: f64, signal: f64, hist: f64 }
+
+enum Answer { Numbers(Vec<Option<f64>>), Triples(Vec<Option<Triple>>), Trend(str), Wick(f64), Empty }
+
+fn consume(a: Answer) {
+    match a {
+        .Numbers(v) => { let _ = v.len().black_box() },
+        .Triples(v) => { let _ = v.len().black_box() },
+        .Trend(s) => { let _ = s.len().black_box() },
+        .Wick(x) => { let _ = x.black_box() },
+        .Empty => {},
+    }
+}
+
+fn encode(a: Answer) -> str {
+    match a {
+        .Numbers(v) => std.json.encode(v),
+        .Triples(v) => std.json.encode(v),
+        .Trend(s) => std.json.encode(s),
+        .Wick(x) => std.json.encode(x),
+        .Empty => r#"{"error":"IllegalArgumentException"}"#,
+    }
+}
 
 fn ema(xs: Vec<f64>, p: u64) -> Vec<f64> {
     let out: Vec<f64> = Vec.new()
@@ -34,7 +56,7 @@ pub fn rsi_value(gain: f64, loss: f64) -> f64 { strength(gain, loss) }
 
 fn larger(a: f64,b: f64) -> f64 { if a > b { a } else { b } }
 
-fn smooth(c: Series, high: Vec<f64>, low: Vec<f64>) -> str {
+fn smooth(c: Input, high: Vec<f64>, low: Vec<f64>) -> Answer {
     let gain = 0.0f64
     let loss = 0.0f64
     let tr = 0.0f64
@@ -60,10 +82,10 @@ fn smooth(c: Series, high: Vec<f64>, low: Vec<f64>) -> str {
         let x = if c.function == "atr" { tr } else { strength(gain,loss) }
         out.push(.Some(x))
     }
-    std.json.encode(out)
+    .Numbers(move out)
 }
 
-fn macd(c: Series) -> str {
+fn macd(c: Input) -> Answer {
     let f = ema(c.values,c.period)
     let s = ema(c.values,c.slow)
     let line: Vec<f64> = Vec.new()
@@ -77,11 +99,12 @@ fn macd(c: Series) -> str {
         if i + 1 < c.signal { out.push(.None) }
         else { out.push(.Some(Triple { macd: line[i], signal: sig[i], hist: line[i]-sig[i] })) }
     }
-    std.json.encode(out)
+    .Triples(move out)
 }
 
-fn answer(line: str) -> str fails { std.json.Bad } {
-    let c = std.json.decode<Series>(line)?
+fn prepare(line: str) -> Input fails { std.json.Bad } { std.json.decode<Input>(line)? }
+
+fn calculate(c: Input) -> Answer {
     let n = c.values.len()
     if c.function == "ema" {
         let xs = ema(c.values,c.period)
@@ -89,24 +112,25 @@ fn answer(line: str) -> str fails { std.json.Bad } {
         for i in 0..n {
             if i + 1 < c.period { result.push(.None) } else { result.push(.Some(xs[i])) }
         }
-        return std.json.encode(result)
+        return .Numbers(move result)
     }
     if c.function == "macd" { return macd(c) }
     if c.function == "trend4h" {
-        if n < 22 { return "\"FLAT\"" }
+        if n < 22 { return .Trend("FLAT") }
         let e = ema(c.values,20)
         let last = e[n-1]
         let prev = e[n-3]
         let eps = last * 0.000001
-        if last - prev > eps && c.values[n-1] > last { return "\"UP\"" }
-        if prev - last > eps && c.values[n-1] < last { return "\"DOWN\"" }
-        return "\"FLAT\""
+        if last - prev > eps && c.values[n-1] > last { return .Trend("UP") }
+        if prev - last > eps && c.values[n-1] < last { return .Trend("DOWN") }
+        return .Trend("FLAT")
     }
     let hi = c.high.clone()
     let lo = c.low.clone()
     if hi.len() == 0 { for x in c.values { hi.push(x+1.0) } }
     if lo.len() == 0 { for x in c.values { lo.push(x-1.0) } }
     if c.function == "extremeWick" {
+        if n == 0 || c.period == 0 { return .Empty }
         let start = if n > c.period { n-c.period } else { 0u64 }
         let short = c.side == "SHORT"
         let best = if short { hi[start] } else { lo[start] }
@@ -114,7 +138,7 @@ fn answer(line: str) -> str fails { std.json.Bad } {
             if short && hi[i] > best { best = hi[i] }
             if !short && lo[i] < best { best = lo[i] }
         }
-        return std.json.encode(best)
+        return .Wick(best)
     }
     smooth(c,hi,lo)
 }
@@ -123,4 +147,3 @@ test "flat changes and average seed" {
     assert strength(0.0,0.0) == 50.0
     assert ema([1.0,3.0,8.0],3)[2] == 4.0
 }
-

@@ -4,6 +4,7 @@ namespace port;
 struct Manifest {
     source: str, sha256: str, functions: Vec<str>, types: str,
     original: Vec<str>, build: Vec<str>, run: Vec<str>, version: Vec<str>, android: Vec<str>,
+    generators: Vec<Generator> = [], seed: u64 = 1729, samples: u64 = 300,
     tolerance: f64 = 0.0, jni: str = "See unit.h for exported C signatures"
 }
 
@@ -54,33 +55,15 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
     save("$dir/package.blood", r#"Package { name: "unit", entry: "unit.main", caps: [.Stdio] }"#)?
     save("$dir/unit.blood", code)?
     save("$dir/cases.jsonl","")?
-    save("$dir/fuzz.jsonl","")?
     "Created $dir. Set original in manifest.json, replace PORT_STUB functions and add cases."
 }
 
-fn fuzz(templates: str) -> str fails { Stop } {
-    let s = ""
-    let state = 1729u64
-    for line in std.text.lines(templates) {
-        if line == "" { continue }
-        if !std.text.contains(line,"@int") { fail Stop { why: "expected @int template" } }
-        for i in 0..20 {
-            state = (state * 48271) % 2147483647
-            let n = if i < 4 { [0u64,1,8,255][i] } else { state % 256 }
-            s.push(std.text.replace(line,"@int","$n"))
-            s.push("\n")
-            if s.len() > 1048576 { fail Stop { why: "too many generated cases" } }
-        }
-    }
-    s
-}
-
 fn timing(dir: str, argv: Vec<str>, input: str) -> str needs { std.sys.Env, std.sys.Process, std.sys.Clock } fails { Stop, std.sys.IoError } {
-    let _ = invoke(dir,argv,input)?
+    let _ = batch(dir,argv,input)?
     let times: Vec<u64> = Vec.new()
     for _ in 0..5 {
         let start = std.sys.Clock.now()
-        let _ = invoke(dir,argv,input)?
+        let _ = batch(dir,argv,input)?
         times.push((std.sys.Clock.now() - start) / 1000)
     }
     times.sort_u64()
@@ -116,7 +99,8 @@ fn verify(dir: str, m: Manifest, hash: str, op: str) -> str needs { std.sys.Env,
         return "android-arm64 API 29 libunit.so $size bytes, not run on a device. See unit.h. ${m.jni}"
     }
     let generated = op == "fuzz"
-    let input = if generated { fuzz(read("$dir/fuzz.jsonl")?)? } else { read("$dir/cases.jsonl")? }
+    let report = ""
+    let input = if generated { fuzz(m,mut report)? } else { read("$dir/cases.jsonl")? }
     let cases = std.text.lines(input)
     if cases.len() == 0 || input == "" { why.push(" no cases;") }
     let covered: Vec<str> = Vec.new()
@@ -146,7 +130,7 @@ fn verify(dir: str, m: Manifest, hash: str, op: str) -> str needs { std.sys.Env,
     if !generated && op != "record" && !std.sys.Fs.exists(path)? { why.push(" no recording;") }
     if why != "" { fail Stop { why: "unfinished:$why" } }
     let expected = if generated || op == "record" {
-        invoke(dir,m.original,input)?
+        batch(dir,m.original,input)?
     } else {
         let rec = std.json.decode<Recording>(read(path)?)?
         if rec.sha256 != hash || rec.inputs != digest(input) || std.json.encode(rec.original) != std.json.encode(m.original) {
@@ -160,12 +144,12 @@ fn verify(dir: str, m: Manifest, hash: str, op: str) -> str needs { std.sys.Env,
     if op == "record" {
         let rec = Recording { sha256: hash.clone(), inputs: digest(input), answers: expected.clone(), original: m.original.clone() }
         let data = std.json.encode(rec)
-        if data.len() > 4194304 { fail Stop { why: "recording too large" } }
+        if data.len() > 67108864 { fail Stop { why: "recording too large" } }
         save(path,data)?
         return "Recorded ${cases.len()} cases, SHA-256 $hash"
     }
     if op == "bench" {
-        let live = std.text.lines(invoke(dir,m.original,input)?)
+        let live = std.text.lines(batch(dir,m.original,input)?)
         if live.len() != answers.len() { fail Stop { why: "original changed answer count" } }
         for i in 0..answers.len() {
             if !equal(std.json.Value.parse(answers[i])?,std.json.Value.parse(live[i])?,m.tolerance) {
@@ -174,17 +158,18 @@ fn verify(dir: str, m: Manifest, hash: str, op: str) -> str needs { std.sys.Env,
         }
     }
     let _ = invoke(dir,m.build,"")?
-    let actual = std.text.lines(invoke(dir,m.run,input)?)
+    let actual = std.text.lines(batch(dir,m.run,input)?)
     if actual.len() != cases.len() { fail Stop { why: "wrong port answer count ${actual.len()}" } }
     let errors = 0u64
     let detail = ""
+    let shortest = 67108865u64
     for i in 0..cases.len() {
         if !equal(std.json.Value.parse(answers[i])?, std.json.Value.parse(actual[i])?,m.tolerance) {
             errors += 1
-            if errors <= 3 { detail.push("\ninput ${cases[i]} expected ${answers[i]} actual ${actual[i]}") }
+            if cases[i].len() < shortest { shortest = cases[i].len(); detail = ""; detail.push("\nshortest input ${cases[i]} expected ${answers[i]} actual ${actual[i]}") }
         }
     }
-    let stats = "${cases.len()} cases, $errors differences$detail"
+    let stats = "$report ${cases.len()} cases, $errors differences$detail"
     if errors > 0 { fail Stop { why: "unfinished: $stats" } }
     if op == "bench" {
         let j = timing(dir,m.original,input)?
@@ -195,9 +180,4 @@ fn verify(dir: str, m: Manifest, hash: str, op: str) -> str needs { std.sys.Env,
     stats
 }
 
-test "fixed generator includes edges" {
-    let s = fuzz("@int")?
-    assert std.text.starts_with(s,"0\n1\n8\n255\n")
-    assert s == fuzz("@int")?
-}
 

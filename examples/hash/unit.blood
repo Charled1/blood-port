@@ -21,10 +21,32 @@ pub fn same(a: u64, b: u64, ma: i64, mb: i64) -> bool {
     distance(a,b) <= 6 && (ma - mb).abs() <= 8
 }
 
-fn pixels(c: Pixels) -> str {
+enum Input { Image(Pixels), PairData { a: u64, b: u64, ma: i64, mb: i64, distanceOnly: bool } }
+@derive(Copy)
+enum Answer { Image { bits: u64, mean: u64 }, Distance(i32), Same(bool), Invalid }
+
+fn consume(a: Answer) {
+    match a {
+        .Image { bits, mean } => { let _ = (bits ^ mean).black_box() },
+        .Distance(x) => { let _ = x.black_box() },
+        .Same(x) => { let _ = (if x { 1u64 } else { 0u64 }).black_box() },
+        .Invalid => {},
+    }
+}
+
+fn encode(a: Answer) -> str {
+    match a {
+        .Image { bits, mean } => std.json.encode(Hash { bits: "$bits", mean }),
+        .Distance(x) => std.json.encode(x),
+        .Same(x) => std.json.encode(x),
+        .Invalid => r#"{"error":"IllegalArgumentException"}"#,
+    }
+}
+
+fn pixels(c: Pixels) -> Answer {
     let w = c.width
     let h = c.height
-    if w < 8 || h < 8 || h > c.pixels.len() / w { return "\"IllegalArgumentException\"" }
+    if w < 8 || h < 8 || h > c.pixels.len() / w { return .Invalid }
     let sums = [0u64; 64]
     let count = [0u64; 64]
     for y in 0..h {
@@ -46,17 +68,23 @@ fn pixels(c: Pixels) -> str {
     let mean = total/64.0
     let bits = 0u64
     for i in 0..64 { if avg[i] >= mean { bits = bits | (1u64 << i) } }
-    std.json.encode(Hash { bits: "$bits", mean: (mean + 0.5).to_u64() })
+    .Image { bits, mean: (mean + 0.5).to_u64() }
 }
 
-fn answer(line: str) -> str fails { std.json.Bad } {
+fn prepare(line: str) -> Input fails { std.json.Bad } {
     let value = std.json.Value.parse(line)?
-    if value.get_view("pixels") is .Some { return pixels(std.json.decode<Pixels>(line)?) }
+    if value.get_view("pixels") is .Some { return .Image(std.json.decode<Pixels>(line)?) }
     let c = std.json.decode<Pair>(line)?
     let a = std.json.decode<u64>(c.a)?
     let b = std.json.decode<u64>(c.b)?
-    if c.function == "distance" { return std.json.encode(distance(a,b)) }
-    std.json.encode(same(a,b,c.ma,c.mb))
+    .PairData { a, b, ma: c.ma, mb: c.mb, distanceOnly: c.function == "distance" }
+}
+
+fn calculate(c: Input) -> Answer {
+    match c {
+        .Image(x) => pixels(x),
+        .PairData { a,b,ma,mb,distanceOnly } => if distanceOnly { .Distance(distance(a,b)) } else { .Same(same(a,b,ma,mb)) },
+    }
 }
 
 test "inclusive hash limits" {

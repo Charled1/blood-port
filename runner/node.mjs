@@ -12,9 +12,23 @@ function revive(_, x) {
   if (x && typeof x === 'object' && Object.hasOwn(x, '$float')) return Number(x.$float)
   return x
 }
+const calls = []
+let bench = false
 for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
-  const c = JSON.parse(line, revive)
-  if (!Object.hasOwn(original, c.function)) throw Error('unknown export')
-  const args = c.args.map(x => x?.$undefined === true ? undefined : x)
-  console.log(JSON.stringify(await original[c.function](...args), wire))
+  if (line === '{"$bench":1000}') { bench = true; continue }
+  try {
+    const c = JSON.parse(line, revive)
+    if (!Object.hasOwn(original, c.function)) throw Error('unknown export')
+    const args = c.args.map(x => x?.$undefined === true ? undefined : x)
+    const fn = original[c.function]
+    if (bench) calls.push(() => fn(...args))
+    else console.log(JSON.stringify(await fn(...args), wire))
+  } catch (e) { console.log(JSON.stringify({error:e.name})) }
+}
+if (bench) {
+  for (let pass = 0; pass < 6; pass++) {
+    const start = process.hrtime.bigint()
+    for (let i = 0; i < 1000; i++) for (const call of calls) globalThis.sink = call()
+    if (pass) console.log(String(process.hrtime.bigint() - start))
+  }
 }

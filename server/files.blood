@@ -33,7 +33,7 @@ fn checked(root: str, rel: str) -> str needs { std.sys.Fs } fails { Stop, std.sy
 
 fn read(p: str) -> str needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
     let st = std.sys.Fs.lstat(p)?
-    if !(st.kind is .File) || st.len > 4194304 { fail Stop { why: "expected regular file up to 4 MiB: $p" } }
+    if !(st.kind is .File) || st.len > 67108864 { fail Stop { why: "expected regular file up to 64 MiB: $p" } }
     std.bytes.to_str(std.sys.Fs.read(p)?) catch { _ => fail Stop { why: "invalid UTF-8: $p" } }
 }
 
@@ -91,4 +91,3 @@ test "reject traversal and alternate streams" {
     assert safe("compose")
     assert std.text.contains(inspect("export async function launch() {}"), "launch")
 }
-

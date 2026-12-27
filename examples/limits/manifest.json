@@ -38,5 +38,220 @@
     "libunit.so"
   ],
   "tolerance": 0,
-  "jni": "JNIEXPORT jlong JNICALL Java_demo_Port_probe(JNIEnv* e,jobject o,jdouble n){return port_steps(n);} Kotlin: external fun probe(n:Double):Long"
+  "jni": "JNIEXPORT jlong JNICALL Java_demo_Port_probe(JNIEnv* e,jobject o,jdouble n){return port_steps(n);} Kotlin: external fun probe(n:Double):Long",
+  "seed": 1729,
+  "samples": 300,
+  "generators": [
+    {
+      "function": "sanitizeGuardLimits",
+      "fields": {
+        "args": {
+          "type": "list",
+          "item": {
+            "type": "object",
+            "fields": {
+              "stepLimit": {
+                "type": "f64",
+                "min": -50,
+                "max": 500
+              },
+              "loopContinueTimeoutSec": {
+                "type": "f64",
+                "min": -30,
+                "max": 180
+              },
+              "subagentMaxDepth": {
+                "type": "f64",
+                "min": -30,
+                "max": 180
+              },
+              "subagentMaxParallel": {
+                "type": "f64",
+                "min": -30,
+                "max": 180
+              },
+              "read": {
+                "type": "object",
+                "fields": {
+                  "shapeLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "similarLimit": {
+                    "type": "nullable",
+                    "item": {
+                      "type": "f64",
+                      "min": -30,
+                      "max": 180
+                    }
+                  },
+                  "toolTurnLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "toolWindowLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "outwardTurnLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "outwardWindowLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  }
+                }
+              },
+              "write": {
+                "type": "object",
+                "fields": {
+                  "shapeLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "similarLimit": {
+                    "type": "nullable",
+                    "item": {
+                      "type": "f64",
+                      "min": -30,
+                      "max": 180
+                    }
+                  },
+                  "toolTurnLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "toolWindowLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "outwardTurnLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "outwardWindowLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  }
+                }
+              },
+              "outward": {
+                "type": "object",
+                "fields": {
+                  "shapeLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "similarLimit": {
+                    "type": "nullable",
+                    "item": {
+                      "type": "f64",
+                      "min": -30,
+                      "max": 180
+                    }
+                  },
+                  "toolTurnLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "toolWindowLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "outwardTurnLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "outwardWindowLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  }
+                }
+              },
+              "phone": {
+                "type": "object",
+                "fields": {
+                  "shapeLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "similarLimit": {
+                    "type": "nullable",
+                    "item": {
+                      "type": "f64",
+                      "min": -30,
+                      "max": 180
+                    }
+                  },
+                  "toolTurnLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "toolWindowLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "outwardTurnLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  },
+                  "outwardWindowLimit": {
+                    "type": "f64",
+                    "min": -30,
+                    "max": 180
+                  }
+                }
+              },
+              "rows": {
+                "type": "list",
+                "item": {
+                  "type": "object",
+                  "fields": {
+                    "flag": {
+                      "type": "bool"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "amount": {
+                      "type": "nullable",
+                      "item": {
+                        "type": "f64",
+                        "min": -30,
+                        "max": 180
+                      }
+                    }
+                  }
+                },
+                "minLength": 0,
+                "maxLength": 4
+              }
+            }
+          },
+          "minLength": 1,
+          "maxLength": 1
+        }
+      }
+    }
+  ]
 }

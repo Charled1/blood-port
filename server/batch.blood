@@ -1,0 +1,48 @@
+namespace port;
+
+/// Bisect crashes to retain successful neighbours. Timeout is a hard refusal.
+fn segment(dir: str, argv: Vec<str>, rows: Vec<str>, start: u64, end: u64, mut out: str, mut retries: u64) needs { std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError } {
+    let chunk = ""
+    for i in start..end { chunk.push(rows[i]); chunk.push("\n") }
+    let response = try { invoke(dir,argv,chunk)? } catch {
+        Stop { why } => {
+            if why != "runner failed" && !(why == "runner output limit" && end-start > 1) { fail Stop { why } }
+            ""
+        },
+        _ => ?
+    }
+    if response != "" && std.text.lines(response).len() == end-start {
+        out.push(response)
+        if !std.text.ends_with(response,"\n") { out.push("\n") }
+        return
+    }
+    if retries == 0 { fail Stop { why: "runner repeatedly failed during isolation" } }
+    retries -= 1
+    if end == start+1 {
+        out.push("{\"error\":\"RunnerCrash\"}\n")
+        return
+    }
+    let mid = (start+end)/2
+    segment(dir,argv,rows,start,mid,mut out,mut retries)?
+    segment(dir,argv,rows,mid,end,mut out,mut retries)?
+}
+
+fn batch(dir: str, argv: Vec<str>, input: str) -> str needs { std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError } {
+    let rows = std.text.lines(input)
+    let result = ""
+    let retries = 128u64
+    let start = 0u64
+    let size = 0u64
+    for i in 0..rows.len() {
+        let bytes = rows[i].len()+1
+        if bytes > 4194304 { fail Stop { why: "single case exceeds 4 MiB" } }
+        if size > 0 && size+bytes > 3145728 {
+            segment(dir,argv,rows,start,i,mut result,mut retries)?
+            start = i
+            size = 0
+        }
+        size += bytes
+    }
+    if start < rows.len() { segment(dir,argv,rows,start,rows.len(),mut result,mut retries)? }
+    result
+}

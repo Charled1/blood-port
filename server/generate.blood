@@ -1,0 +1,156 @@
+namespace port;
+
+@derive(std.Json)
+struct Generator { function: str, fields: std.json.Value }
+
+@derive(Copy)
+struct Stream { state: u64, index: u64, budget: u64 }
+
+fn next(mut r: Stream) -> u64 {
+    r.state = (r.state * 48271) % 2147483647
+    r.state
+}
+
+fn fraction(mut r: Stream) -> f64 { next(mut r).to_f64() / 2147483647.0 }
+
+fn get(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { return x.to_owned() }
+    .Null
+}
+
+fn label(v: std.json.Value, key: str) -> str { get(v,key).as_str().unwrap_or("") }
+
+fn decimal(v: std.json.Value, mut r: Stream) -> f64 fails { Stop } {
+    let a = get(v,"min").as_f64().unwrap_or(0.0)
+    let b = get(v,"max").as_f64().unwrap_or(1.0)
+    if b < a { fail Stop { why: "invalid decimal range" } }
+    let t = fraction(mut r)
+    if get(v,"log") is .Bool(true) {
+        if a <= 0.0 { fail Stop { why: "log scale requires positive minimum" } }
+        return (a.ln() + t * (b.ln()-a.ln())).exp()
+    }
+    a + (b-a)*t
+}
+
+fn count(v: std.json.Value, mut r: Stream) -> u64 fails { Stop } {
+    let lo = get(v,"minLength").as_u64().unwrap_or(0)
+    let hi = get(v,"maxLength").as_u64().unwrap_or(64)
+    if hi < lo || hi > 8192 { fail Stop { why: "invalid list lengths" } }
+    if lo == hi { return lo }
+    if r.index % 12 == 0 { return lo }
+    if r.index % 12 == 1 { return lo+1 }
+    let edges = get(v,"thresholds")
+    if edges.len() > 0 && r.index % 12 < 6 {
+        let .Some(edge) = edges.at_view(next(mut r)%edges.len()) else { fail Stop { why: "invalid thresholds" } }
+        let n = edge.as_u64().unwrap_or(0)
+        if n > lo && n < hi { return n-1 + next(mut r)%3 }
+    }
+    lo + next(mut r)%(hi-lo+1)
+}
+
+fn fields(spec: std.json.Value, name: str, mut r: Stream, depth: u64) -> std.json.Value fails { Stop } {
+    let .Object { keys, values } = spec else { fail Stop { why: "expected generator fields" } }
+    let obj = std.json.object()
+    if name != "" { obj.push("function",.Str(name.clone())) }
+    let done: Vec<std.json.Value> = Vec.new()
+    for i in 0..keys.len() {
+        if keys[i] == "function" { fail Stop { why: "reserved field function" } }
+        let ref = label(values[i],"like")
+        let prev: std.json.Value = .Null
+        if ref != "" {
+            for j in 0..i { if keys[j] == ref { prev = done[j].clone() } }
+            if !prev.is_array() { fail Stop { why: "like needs earlier list $ref" } }
+        }
+        let item = generate(values[i],prev,mut r,depth+1)?
+        obj.push(keys[i],item)
+        done.push(move item)
+    }
+    obj.finish()
+}
+
+fn generate(v: std.json.Value, prev: std.json.Value, mut r: Stream, depth: u64) -> std.json.Value fails { Stop } {
+    if depth > 12 || r.budget == 0 { fail Stop { why: "generator too deep or large" } }
+    r.budget -= 1
+    let kind = label(v,"type")
+    if kind == "bool" { return .Bool(next(mut r)%2 == 1) }
+    if kind == "string" {
+        let options = ["","İstanbul","ışık","😊","a\nb","İş😀","é"]
+        return .Str(options[next(mut r)%options.len()].clone())
+    }
+    if kind == "choice" {
+        let choices = get(v,"values")
+        if choices.len() == 0 { fail Stop { why: "empty choice" } }
+        let .Some(x) = choices.at_view(next(mut r)%choices.len()) else { fail Stop { why: "expected choice array" } }
+        return x.to_owned()
+    }
+    if kind == "int" {
+        let a = get(v,"min").as_i64().unwrap_or(0)
+        let b = get(v,"max").as_i64().unwrap_or(255)
+        if b < a || a < -2147483648 || b > 2147483647 { fail Stop { why: "invalid i32 range" } }
+        let n = (next(mut r)*2147483647 + next(mut r)) % (b-a+1).to_u64()
+        return std.json.Value.from_i64(a+n.to_i64())
+    }
+    if kind == "f64" { return std.json.Value.from_f64(decimal(v,mut r)?) }
+    if kind == "object" { return fields(get(v,"fields"),"",mut r,depth)? }
+    let item = get(v,"item")
+    if kind == "nullable" {
+        if next(mut r)%4 == 0 { return .Null }
+        return generate(item,prev,mut r,depth+1)?
+    }
+    let n = if prev.is_array() { prev.len() } else { count(v,mut r)? }
+    let items = std.buf.new<std.json.Value>()
+    if kind == "list" {
+        for _ in 0..n { items.push(generate(item,.Null,mut r,depth+1)?) }
+    } else if kind == "walk" {
+        let p = decimal(v,mut r)?
+        let step = if r.index%9 == 0 { 0.0f64 } else if r.index%3 == 1 { 0.00001f64 } else { 0.1f64 }
+        for _ in 0..n {
+            if next(mut r)%7 != 0 { p *= 1.0 + step*(fraction(mut r)-0.5) }
+            items.push(std.json.Value.from_f64(p))
+        }
+    } else if kind == "high" || kind == "low" {
+        let .List(xs) = prev else { fail Stop { why: "high/low require like" } }
+        for i in 0..n {
+            let .Some(x) = xs[i].as_f64() else { fail Stop { why: "expected numeric series" } }
+            let delta = x.abs()*fraction(mut r)*0.03
+            items.push(std.json.Value.from_f64(if kind == "high" { x+delta } else { x-delta }))
+        }
+    } else { fail Stop { why: "unknown generator type $kind" } }
+    .List { items: move items }
+}
+
+fn fuzz(m: Manifest, mut report: str) -> str fails { Stop } {
+    if m.samples < 300 || m.samples > 3000 || m.seed == 0 || m.seed >= 2147483647 { fail Stop { why: "require 300..3000 samples and seed 1..2147483646" } }
+    let r = Stream { state: m.seed, index: 0, budget: 0 }
+    let input = ""
+    report.push("seed ${m.seed}")
+    for name in m.functions {
+        let hits = 0u64
+        for g in m.generators {
+            if g.function != name { continue }
+            hits += 1
+            if !g.fields.is_object() || g.fields.len() == 0 { fail Stop { why: "empty generator for $name" } }
+            for i in 0..m.samples {
+                r.index = i
+                r.budget = 20000
+                let row = fields(g.fields,name,mut r,0)?
+                input.push(row.encode())
+                input.push("\n")
+                if input.len() > 67108864 { fail Stop { why: "generated input exceeds 64 MiB" } }
+            }
+        }
+        if hits != 1 { fail Stop { why: "require exactly one generator for $name" } }
+        report.push(" $name=${m.samples}")
+    }
+    input
+}
+
+test "independent draws, deterministic replay and shared length" {
+    let spec = std.json.Value.parse(r#"{"v":{"type":"walk","minLength":4,"maxLength":4},"h":{"type":"high","like":"v"},"x":{"type":"list","like":"v","item":{"type":"int"}}}"#)?
+    let r = Stream { state: 42, index: 3, budget: 100 }
+    let s = Stream { state: 42, index: 3, budget: 100 }
+    let a = fields(spec,"f",mut r,0)?
+    assert a.encode() == fields(spec,"f",mut s,0)?.encode()
+    assert get(a,"h").len() == 4
+    assert get(a,"x").len() == 4
+}

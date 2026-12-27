@@ -41,5 +41,100 @@
     "libunit.so"
   ],
   "tolerance": 0,
-  "jni": "JNIEXPORT jint JNICALL Java_demo_Port_probe(JNIEnv* e,jobject o,jlong a,jlong b){return port_distance(a,b);} Kotlin: external fun probe(a:Long,b:Long):Int"
+  "jni": "JNIEXPORT jint JNICALL Java_demo_Port_probe(JNIEnv* e,jobject o,jlong a,jlong b){return port_distance(a,b);} Kotlin: external fun probe(a:Long,b:Long):Int",
+  "seed": 1729,
+  "samples": 300,
+  "generators": [
+    {
+      "function": "fromPixels",
+      "fields": {
+        "width": {
+          "type": "int",
+          "min": 8,
+          "max": 10
+        },
+        "height": {
+          "type": "int",
+          "min": 8,
+          "max": 10
+        },
+        "pixels": {
+          "type": "list",
+          "item": {
+            "type": "int",
+            "min": -2147483648,
+            "max": 2147483647
+          },
+          "minLength": 100,
+          "maxLength": 100
+        }
+      }
+    },
+    {
+      "function": "distance",
+      "fields": {
+        "a": {
+          "type": "choice",
+          "values": [
+            "0",
+            "255",
+            "1",
+            "18446744073709551615"
+          ]
+        },
+        "b": {
+          "type": "choice",
+          "values": [
+            "63",
+            "127",
+            "0",
+            "18446744073709551615"
+          ]
+        },
+        "ma": {
+          "type": "int",
+          "min": 110,
+          "max": 135
+        },
+        "mb": {
+          "type": "int",
+          "min": 110,
+          "max": 135
+        }
+      }
+    },
+    {
+      "function": "isSame",
+      "fields": {
+        "a": {
+          "type": "choice",
+          "values": [
+            "0",
+            "255",
+            "1",
+            "18446744073709551615"
+          ]
+        },
+        "b": {
+          "type": "choice",
+          "values": [
+            "63",
+            "127",
+            "0",
+            "18446744073709551615"
+          ]
+        },
+        "ma": {
+          "type": "int",
+          "min": 110,
+          "max": 135
+        },
+        "mb": {
+          "type": "int",
+          "min": 110,
+          "max": 135
+        }
+      }
+    }
+  ]
 }

@@ -1,1 +1,1 @@
-Package { name: "unit", entry: "unit.main", caps: [.Stdio], ffi: Ffi { symbols: ["port_rsi"] } }
+Package { name: "unit", entry: "unit.main", caps: [.Stdio, .Clock], ffi: Ffi { symbols: ["port_rsi"] } }

@@ -44,5 +44,193 @@
     "libunit.so"
   ],
   "tolerance": 0,
-  "jni": "JNIEXPORT jdouble JNICALL Java_demo_Port_probe(JNIEnv* e,jobject o,jdouble a,jdouble b){return port_rsi(a,b);} Kotlin: external fun probe(a:Double,b:Double):Double"
+  "jni": "JNIEXPORT jdouble JNICALL Java_demo_Port_probe(JNIEnv* e,jobject o,jdouble a,jdouble b){return port_rsi(a,b);} Kotlin: external fun probe(a:Double,b:Double):Double",
+  "seed": 1729,
+  "samples": 300,
+  "generators": [
+    {
+      "function": "ema",
+      "fields": {
+        "values": {
+          "type": "walk",
+          "min": 0.0001,
+          "max": 100000,
+          "log": true,
+          "maxLength": 70,
+          "thresholds": [
+            2,
+            14,
+            20,
+            22,
+            26
+          ]
+        },
+        "period": {
+          "type": "int",
+          "min": 1,
+          "max": 20
+        }
+      }
+    },
+    {
+      "function": "rsi",
+      "fields": {
+        "values": {
+          "type": "walk",
+          "min": 0.0001,
+          "max": 100000,
+          "log": true,
+          "maxLength": 70,
+          "thresholds": [
+            2,
+            14,
+            20,
+            22,
+            26
+          ]
+        },
+        "period": {
+          "type": "int",
+          "min": 1,
+          "max": 20
+        }
+      }
+    },
+    {
+      "function": "macd",
+      "fields": {
+        "values": {
+          "type": "walk",
+          "min": 0.0001,
+          "max": 100000,
+          "log": true,
+          "maxLength": 70,
+          "thresholds": [
+            2,
+            14,
+            20,
+            22,
+            26
+          ]
+        },
+        "period": {
+          "type": "int",
+          "min": 1,
+          "max": 20
+        },
+        "slow": {
+          "type": "int",
+          "min": 1,
+          "max": 30
+        },
+        "signal": {
+          "type": "int",
+          "min": 1,
+          "max": 12
+        }
+      }
+    },
+    {
+      "function": "atr",
+      "fields": {
+        "values": {
+          "type": "walk",
+          "min": 0.0001,
+          "max": 100000,
+          "log": true,
+          "maxLength": 70,
+          "thresholds": [
+            2,
+            14,
+            20,
+            22,
+            26
+          ]
+        },
+        "period": {
+          "type": "int",
+          "min": 1,
+          "max": 20
+        },
+        "high": {
+          "type": "high",
+          "like": "values"
+        },
+        "low": {
+          "type": "low",
+          "like": "values"
+        },
+        "side": {
+          "type": "choice",
+          "values": [
+            "LONG",
+            "SHORT"
+          ]
+        }
+      }
+    },
+    {
+      "function": "extremeWick",
+      "fields": {
+        "values": {
+          "type": "walk",
+          "min": 0.0001,
+          "max": 100000,
+          "log": true,
+          "maxLength": 70,
+          "thresholds": [
+            2,
+            14,
+            20,
+            22,
+            26
+          ]
+        },
+        "period": {
+          "type": "int",
+          "min": 1,
+          "max": 20
+        },
+        "high": {
+          "type": "high",
+          "like": "values"
+        },
+        "low": {
+          "type": "low",
+          "like": "values"
+        },
+        "side": {
+          "type": "choice",
+          "values": [
+            "LONG",
+            "SHORT"
+          ]
+        }
+      }
+    },
+    {
+      "function": "trend4h",
+      "fields": {
+        "values": {
+          "type": "walk",
+          "min": 0.0001,
+          "max": 100000,
+          "log": true,
+          "maxLength": 70,
+          "thresholds": [
+            2,
+            14,
+            20,
+            22,
+            26
+          ]
+        },
+        "period": {
+          "type": "int",
+          "min": 1,
+          "max": 20
+        }
+      }
+    }
+  ]
 }
