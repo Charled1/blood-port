@@ -1,0 +1,10 @@
+namespace unit;
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    try {
+        let bytes = std.sys.Stdio.read_all_bytes(4194304)?
+        let input = std.bytes.to_str(bytes.into_vec())?
+        for line in std.text.lines(input) { let s = answer(line)?; std.sys.Stdio.write_out("$s\n")? }
+        0
+    } catch { _ => { std.sys.Stdio.eprintln("invalid case"); 1 } }
+}

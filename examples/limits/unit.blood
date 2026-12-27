@@ -1,0 +1,68 @@
+namespace unit;
+
+fn field(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { return x.to_owned() }
+    .Null
+}
+
+fn clamp(n: f64, low: u64, high: u64, fallback: u64) -> u64 {
+    if !n.is_finite() { return fallback }
+    if n <= low.to_f64() { return low }
+    if n >= high.to_f64() { return high }
+    n.to_u64()
+}
+
+@export("port_steps")
+pub fn steps(n: f64) -> u64 { clamp(n,30,400,120) }
+
+fn limit(obj: std.json.Value, key: str, low: u64, high: u64, fallback: u64) -> u64 {
+    let value = field(obj,key)
+    if field(value,r#"$float"#) is .Str("-0") { return low }
+    let .Some(n) = value.as_f64() else { return fallback }
+    clamp(n,low,high,fallback)
+}
+
+fn group(src: std.json.Value, cls: str, lo: u64, highs: [u64;4], defaults: [u64;4], warn: u64) -> std.json.Value {
+    let obj = field(src,std.text.lower(cls))
+    let out = std.json.object()
+    let warning = warn
+    let keys = ["shapeLimit","similarLimit","toolWindowLimit","toolTurnLimit"]
+    for i in 0..4 {
+        let floor = if cls == "PHONE" && i == 3 { 10u64 } else { lo }
+        let x = limit(obj,keys[i],floor,highs[i],defaults[i])
+        if i == 0 && x < warning { warning = x }
+        out.push(keys[i],std.json.Value.from_u64(x))
+    }
+    if cls == "OUTWARD" {
+        out.push("outwardWindowLimit",std.json.Value.from_u64(limit(obj,"outwardWindowLimit",1,8,4)))
+        out.push("outwardTurnLimit",std.json.Value.from_u64(limit(obj,"outwardTurnLimit",1,12,6)))
+    }
+    if warn == 0 { out.push("shapeWarnAt",.Null) }
+    else { out.push("shapeWarnAt",std.json.Value.from_u64(warning)) }
+    out.finish()
+}
+
+fn sanitize(src: std.json.Value) -> str {
+    let out = std.json.object()
+    out.push("READ",group(src,"READ",2,[40,48,60,100],[10,12,12,20],6))
+    out.push("WRITE",group(src,"WRITE",1,[20,20,30,50],[4,4,6,10],2))
+    out.push("OUTWARD",group(src,"OUTWARD",1,[6,6,6,8],[3,3,3,4],2))
+    out.push("PHONE",group(src,"PHONE",2,[50,60,100,150],[8,10,20,40],0))
+    out.push("stepLimit",std.json.Value.from_u64(limit(src,"stepLimit",30,400,120)))
+    out.push("loopContinueTimeoutSec",std.json.Value.from_u64(limit(src,"loopContinueTimeoutSec",10,300,60)))
+    out.push("subagentMaxDepth",std.json.Value.from_u64(limit(src,"subagentMaxDepth",1,5,3)))
+    out.push("subagentMaxParallel",std.json.Value.from_u64(limit(src,"subagentMaxParallel",1,8,4)))
+    out.finish().encode()
+}
+
+fn answer(line: str) -> str fails { std.json.Bad } {
+    let args = field(std.json.Value.parse(line)?,"args")
+    let .Some(v) = args.at_view(0) else { return sanitize(.Null) }
+    sanitize(v)
+}
+
+test "floor positive fractions and clamp" {
+    assert clamp(34.99,30,400,120) == 34
+    assert clamp(-1.0,30,400,120) == 30
+}
+

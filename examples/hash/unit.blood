@@ -1,0 +1,70 @@
+namespace unit;
+
+@derive(std.Json)
+struct Pixels { function: str, pixels: Vec<i64>, width: u64, height: u64 }
+@derive(std.Json)
+struct Pair { function: str, a: str, b: str, ma: i64, mb: i64 }
+@derive(std.Json)
+struct Hash { bits: str, mean: u64 }
+
+pub fn distance(a: u64, b: u64) -> i32 {
+    let v = a ^ b
+    let n = 0i32
+    while v != 0 {
+        v = v & (v - 1)
+        n += 1
+    }
+    n
+}
+
+pub fn same(a: u64, b: u64, ma: i64, mb: i64) -> bool {
+    distance(a,b) <= 6 && (ma - mb).abs() <= 8
+}
+
+fn pixels(c: Pixels) -> str {
+    let w = c.width
+    let h = c.height
+    if w < 8 || h < 8 || h > c.pixels.len() / w { return "\"IllegalArgumentException\"" }
+    let sums = [0u64; 64]
+    let count = [0u64; 64]
+    for y in 0..h {
+        for x in 0..w {
+            let p = c.pixels[y*w+x].to_u64()
+            let cell = (y*8/h)*8 + x*8/w
+            let r = (p >> 16) & 255
+            let g = (p >> 8) & 255
+            sums[cell] += (r*299 + g*587 + (p & 255)*114)/1000
+            count[cell] += 1
+        }
+    }
+    let avg = [0.0f64; 64]
+    let total = 0.0f64
+    for i in 0..64 {
+        avg[i] = sums[i].to_f64()/count[i].to_f64()
+        total += avg[i]
+    }
+    let mean = total/64.0
+    let bits = 0u64
+    for i in 0..64 { if avg[i] >= mean { bits = bits | (1u64 << i) } }
+    std.json.encode(Hash { bits: "$bits", mean: (mean + 0.5).to_u64() })
+}
+
+fn answer(line: str) -> str fails { std.json.Bad } {
+    let value = std.json.Value.parse(line)?
+    if value.get_view("pixels") is .Some { return pixels(std.json.decode<Pixels>(line)?) }
+    let c = std.json.decode<Pair>(line)?
+    let a = std.json.decode<u64>(c.a)?
+    let b = std.json.decode<u64>(c.b)?
+    if c.function == "distance" { return std.json.encode(distance(a,b)) }
+    std.json.encode(same(a,b,c.ma,c.mb))
+}
+
+test "inclusive hash limits" {
+    assert same(0,63,128,136)
+    assert !same(0,127,128,136)
+    assert !same(0,63,128,137)
+}
+
+
+@export("port_distance")
+pub fn exported(a: u64, b: u64) -> i32 { distance(a,b) }
