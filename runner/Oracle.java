@@ -74,7 +74,7 @@ public class Oracle {
                 if (result instanceof Hash h) {
                     var field = Hash.class.getDeclaredField("bits");
                     field.setAccessible(true);
-                    result = Map.of("bits",Long.toUnsignedString(field.getLong(h)), "mean",h.getMeanLuminance());
+                    result = new TreeMap<>(Map.of("bits",Long.toUnsignedString(field.getLong(h)), "mean",h.getMeanLuminance()));
                 }
                 out.println(gson.toJson(result));
             } catch (Exception e) {

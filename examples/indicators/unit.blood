@@ -135,8 +135,8 @@ fn calculate(c: Input) -> Answer {
         let short = c.side == "SHORT"
         let best = if short { hi[start] } else { lo[start] }
         for i in start..n {
-            if short && hi[i] > best { best = hi[i] }
-            if !short && lo[i] < best { best = lo[i] }
+            if short { best = best.max(hi[i]) }
+            else { best = best.min(lo[i]) }
         }
         return .Wick(best)
     }

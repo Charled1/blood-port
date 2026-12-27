@@ -142,5 +142,14 @@
       "id": "b3d5aa204a93556503305b5db8e1c5bd4bf2d7b3563e65b96ee1aea099cb4c26",
       "reason": "same behaviour because the next loop overwrites all 64 averages before any element is read."
     }
-  ]
+  ],
+  "runner_files": [
+    "local/Oracle.class",
+    "local/Oracle$Call.class",
+    "local/kotlin-stdlib-2.3.21.jar",
+    "local/gson-2.11.0.jar",
+    "local/dev/clavent/tools/screen/PerceptualHash.class",
+    "local/dev/clavent/tools/screen/PerceptualHash$Hash.class"
+  ],
+  "mutation_seconds": 600
 }
