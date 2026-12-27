@@ -8,3 +8,4 @@ local/
 recording.json
 *.h
 *.pdb
+.mutations_*/

@@ -1,0 +1,152 @@
+namespace port;
+
+@derive(std.Json)
+struct Exception { id: str, reason: str }
+struct Edit { line: u64, before: str, after: str }
+struct Suite { input: str, expected: str }
+struct Score { ran: u64, caught: u64, refused: bool, details: str }
+
+fn candidate(mut edits: Vec<Edit>, i: u64, line: str, old: str, revised: str) {
+    let parts = std.text.split(line,old)
+    if parts.len() != 2 { return }
+    edits.push(Edit { line: i, before: line.clone(), after: "${parts[0]}$revised${parts[1]}" })
+}
+
+/// Round-robin across operator families before trying more edits in a family.
+fn candidates(lines: Vec<str>) -> Vec<Edit> {
+    let edits: Vec<Edit> = Vec.new()
+    let rules = [
+        (" <= "," > "), (" + "," - "), ("[i]","[i+1]"), ("0.0","1.0"),
+        (" >= "," < "), (" - "," + "), (" == "," != "), (" < "," <= "),
+        (" > "," >= "), ("[i-1]","[i]"), (" + 1"," + 2"), (" - 1"," - 2"),
+        ("1.0","2.0"), ("min(","max("), ("max(","min("), (" != "," == "),
+        ("[n-1]","[n-2]"), ("[n-3]","[n-2]"), (" + 2"," + 1"), (" == 0"," == 1"),
+        (" + 1"," + 0"), ("2.0","3.0"), ("0u64","1u64"), ("0i32","1i32")
+    ]
+    let buckets: Vec<Vec<Edit>> = Vec.new()
+    let removed: Vec<Edit> = Vec.new()
+    for i in 0..lines.len() {
+        let line = lines[i]
+        let s = std.text.trim(line)
+        if std.text.starts_with(s,"test ") { break }
+        if !std.text.starts_with(s,"if ") { continue }
+        for join in [" && "," || "] {
+            let parts = std.text.split(line,join)
+            if parts.len() >= 2 && !std.text.contains(parts[0],"{") {
+                let changed = std.text.replace(line,"${parts[0]}$join","    if ")
+                removed.push(Edit { line: i, before: line.clone(), after: changed })
+            }
+        }
+    }
+    buckets.push(move removed)
+    for (old,revised) in rules {
+        let group: Vec<Edit> = Vec.new()
+        for i in 0..lines.len() {
+            let s = std.text.trim(lines[i])
+            if std.text.starts_with(s,"test ") { break }
+            if std.text.starts_with(s,"//") || std.text.starts_with(s,"while ") || std.text.contains(s,"black_box") { continue }
+            if std.text.contains(s,old) { candidate(mut group,i,lines[i],old,revised) }
+        }
+        buckets.push(move group)
+    }
+    for i in 0..lines.len() {
+        let found = false
+        for bucket in buckets {
+            if i < bucket.len() { edits.push(bucket[i].clone()); found = true }
+        }
+        if !found { break }
+    }
+    edits
+}
+
+fn variant(lines: Vec<str>, e: Edit) -> str {
+    let s = ""
+    for i in 0..lines.len() {
+        if i == e.line { s.push(e.after) } else { s.push(lines[i]) }
+        s.push("\n")
+    }
+    s
+}
+
+fn killed(path: str, m: Manifest, suite: Suite) -> bool needs { std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError, std.json.Bad } {
+    let output = batch(path,m.run,suite.input)?
+    let actual = std.text.lines(output)
+    let expected = std.text.lines(suite.expected)
+    if actual.len() != expected.len() { return true }
+    for i in 0..actual.len() {
+        if actual[i] != expected[i] && !equal(std.json.Value.parse(actual[i])?,std.json.Value.parse(expected[i])?,m.tolerance) { return true }
+    }
+    false
+}
+
+fn wave(dir: str, temp: str, m: Manifest, lines: Vec<str>, edits: Vec<Edit>, suites: Vec<Suite>, start: u64, end: u64, mut score: Score) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError, std.json.Bad } {
+    let commands: Vec<std.sys.Command> = Vec.new()
+    for i in start..end {
+        let path = "$temp/m$i"
+        std.sys.Fs.create_dir(path)?
+        for entry in std.sys.Fs.list(dir)? {
+            let n = entry.name
+            if !safe(n) || !(entry.kind is .File) { continue }
+            if n == "unit.blood" { save("$path/$n",variant(lines,edits[i]))? }
+            else if std.text.ends_with(n,".blood") || n == "package.lock" { save("$path/$n",read("$dir/$n")?)? }
+        }
+        let cmd = std.sys.command(m.build[0])
+        for j in 1..m.build.len() { std.sys.arg(mut cmd,m.build[j]) }
+        cmd.cwd = path.clone()
+        cmd.stdout = .Null
+        cmd.stderr = .Null
+        cmd.timeout_ns = 60000000000
+        commands.push(move cmd)
+    }
+    let builds = std.sys.run_batch(commands,4)?
+    for i in start..end {
+        let e = edits[i]
+        let change = "unit.blood:${e.line+1} ${std.text.trim(e.before)} -> ${std.text.trim(e.after)}"
+        if builds[i-start].timed_out { fail Stop { why: "mutation build timeout $change" } }
+        if !(builds[i-start].status is .Code(0)) {
+            score.details.push("\nnoncompiling $change")
+            continue
+        }
+        score.ran += 1
+        let caught = for suite in suites { if killed("$temp/m$i",m,suite)? { break true } } else { false }
+        if caught { score.caught += 1; continue }
+        let key = digest(change)
+        let reason = ""
+        for item in m.equivalent {
+            if item.id == key && std.text.starts_with(item.reason,"same behaviour because ") && std.text.trim(item.reason).len() > 23 { reason = item.reason.clone() }
+        }
+        if reason == "" { score.refused = true }
+        score.details.push("\nsurvivor $change id=$key $reason")
+    }
+}
+
+fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
+    let lines = std.text.lines(read("$dir/unit.blood")?)
+    let edits = candidates(lines)
+    if m.mutation_limit < 1 || m.mutation_limit > 12 { fail Stop { why: "mutation_limit must be 1..12" } }
+    let limit = if edits.len() < m.mutation_limit { edits.len() } else { m.mutation_limit }
+    let started = std.sys.Clock.now()
+    let score = Score { ran: 0, caught: 0, refused: false, details: "" }
+    let pos = 0u64
+    while pos < limit {
+        if std.sys.Clock.now()-started > 180000000000 { fail Stop { why: "mutation deadline, skipped ${edits.len()-pos}" } }
+        let end = if pos+4 < limit { pos+4 } else { limit }
+        let temp = "$work/.mutations_${started}_$pos"
+        std.sys.Fs.create_dir(temp)?
+        try { wave(dir,temp,m,lines,edits,suites,pos,end,mut score)? } catch {
+            failure => { std.sys.Fs.remove_tree(temp)?; fail failure }
+        }
+        std.sys.Fs.remove_tree(temp)?
+        pos = end
+    }
+    let report = "mutation score ${score.caught}/${score.ran}, ${limit-score.ran} noncompiling, ${edits.len()-limit} skipped by limit${score.details}"
+    if score.ran == 0 || score.refused { fail Stop { why: "unfinished: $report" } }
+    report
+}
+
+test "operator mutations leave other lines intact" {
+    let lines: Vec<str> = ["    if x <= 8 && y > 1 { return true }","    a + b"]
+    let changes = candidates(lines)
+    assert changes.len() >= 3
+    assert std.text.contains(variant(lines,changes[0]),"if y > 1")
+}

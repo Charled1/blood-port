@@ -4,6 +4,7 @@ namespace port;
 struct Manifest {
     source: str, sha256: str, functions: Vec<str>, types: str,
     original: Vec<str>, build: Vec<str>, run: Vec<str>, version: Vec<str>, android: Vec<str>,
+    equivalent: Vec<Exception> = [], mutation_limit: u64 = 4,
     generators: Vec<Generator> = [], seed: u64 = 1729, samples: u64 = 300,
     tolerance: f64 = 0.0, jni: str = "See unit.h for exported C signatures"
 }
@@ -70,7 +71,7 @@ fn timing(dir: str, argv: Vec<str>, input: str) -> str needs { std.sys.Env, std.
     "median ${times[2]} us [${times[0]}, ${times[4]}]"
 }
 
-fn verify(dir: str, m: Manifest, hash: str, op: str) -> str needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
+fn verify(dir: str, m: Manifest, hash: str, op: str, mut suites: Vec<Suite>) -> str needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
     let why = ""
     if m.tolerance < 0.0 || !m.tolerance.is_finite() { fail Stop { why: "invalid tolerance" } }
     if m.functions.len() == 0 { fail Stop { why: "empty function list" } }
@@ -113,11 +114,14 @@ fn verify(dir: str, m: Manifest, hash: str, op: str) -> str needs { std.sys.Env,
         if !known { fail Stop { why: "unknown function $name" } }
         covered.push(name.clone())
     }
-    if op == "gate" {
+    if op == "gate" || op == "mutation" {
         for name in m.functions {
             let found = false
             for k in covered { if k == name { found = true } }
             if !found { why.push(" no cases for $name;") }
+            let gen = false
+            for g in m.generators { if g.function == name { gen = true } }
+            if !gen { why.push(" missing generator for $name;") }
         }
         for file in std.sys.Fs.list(dir)? {
             if std.text.ends_with(file.name,".blood") {
@@ -148,6 +152,9 @@ fn verify(dir: str, m: Manifest, hash: str, op: str) -> str needs { std.sys.Env,
         save(path,data)?
         return "Recorded ${cases.len()} cases, SHA-256 $hash"
     }
+    for line in answers {
+        if line == r#"{"error":"RunnerCrash"}"# { fail Stop { why: "unfinished: original crashed, inspect the recorded errors" } }
+    }
     if op == "bench" {
         let live = std.text.lines(batch(dir,m.original,input)?)
         if live.len() != answers.len() { fail Stop { why: "original changed answer count" } }
@@ -157,7 +164,7 @@ fn verify(dir: str, m: Manifest, hash: str, op: str) -> str needs { std.sys.Env,
             }
         }
     }
-    let _ = invoke(dir,m.build,"")?
+    if suites.len() == 0 { let _ = invoke(dir,m.build,"")? }
     let actual = std.text.lines(batch(dir,m.run,input)?)
     if actual.len() != cases.len() { fail Stop { why: "wrong port answer count ${actual.len()}" } }
     let errors = 0u64
@@ -174,10 +181,45 @@ fn verify(dir: str, m: Manifest, hash: str, op: str) -> str needs { std.sys.Env,
     if op == "bench" {
         let j = timing(dir,m.original,input)?
         let b = timing(dir,m.run,input)?
-        return "$stats. PC time is not phone time. Process + batch, warm-up 1, n=5, min/max. Original $j, Blood $b"
+        let inner = inner_times(dir,m,input,cases.len())?
+        return "$stats. $inner. PC time is not phone time. Process + batch, warm-up 1, n=5, min/max. Original $j, Blood $b"
     }
-    if op == "gate" { return "finished: $stats" }
+    if op == "gate" || op == "fuzz" || op == "mutation" {
+        suites.push(Suite { input: input.clone(), expected: expected.clone() })
+    }
     stats
 }
 
+fn measure(dir: str, argv: Vec<str>, input: str, count: u64) -> str needs { std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError, std.json.Bad } {
+    let rows = std.text.lines(input)
+    let totals = [0u64;5]
+    let start = 0u64
+    while start < rows.len() {
+        let request = r#"{"$bench":1000}"#
+        request.push("\n")
+        let begin = start
+        while start < rows.len() && request.len()+rows[start].len()+1 <= 4194304 {
+            request.push(rows[start])
+            request.push("\n")
+            start += 1
+        }
+        if start == begin { fail Stop { why: "single case too large for benchmark header" } }
+        let samples = std.text.lines(invoke(dir,argv,request)?)
+        if samples.len() != 5 { fail Stop { why: "runner needs inner benchmark protocol" } }
+        for i in 0..5 {
+            let ns = std.json.decode<u64>(samples[i])?
+            if ns > 60000000000 { fail Stop { why: "invalid benchmark duration" } }
+            totals[i] += ns
+        }
+    }
+    let times: Vec<u64> = Vec.new()
+    for t in totals { times.push(t/(1000*count)) }
+    times.sort_u64()
+    "${times[2]} [${times[0]},${times[4]}]"
+}
 
+fn inner_times(dir: str, m: Manifest, input: str, count: u64) -> str needs { std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError, std.json.Bad } {
+    let original = measure(dir,m.original,input,count)?
+    let ported = measure(dir,m.run,input,count)?
+    "Calculation only ns/call, 1000 warm-up passes then 5 x 1000 passes, median [min,max]. Original $original, Blood $ported"
+}

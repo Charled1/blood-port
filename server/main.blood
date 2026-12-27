@@ -16,6 +16,7 @@ fn catalog() -> Vec<mcp.Tool> fails { mcp.Error } {
         mcp.Tool.new("record","Run the trusted original and replace the recording",mcp.Schema.parse(schema)?),
         mcp.Tool.new("compare","Rebuild and compare recorded cases",mcp.Schema.parse(schema)?),
         mcp.Tool.new("fuzz","Exercise every typed manifest generator on both sides",mcp.Schema.parse(schema)?),
+        mcp.Tool.new("mutation","Build and exercise bounded mutants against recorded and generated cases",mcp.Schema.parse(schema)?),
         mcp.Tool.new("gate","Check coverage, stubs, hashes, compiler and fresh comparison",mcp.Schema.parse(schema)?),
         mcp.Tool.new("bench","Time both commands with startup, after warm-up",mcp.Schema.parse(schema)?),
         mcp.Tool.new("android_build","Build an Android arm64 shared library",mcp.Schema.parse(schema)?),
@@ -25,7 +26,7 @@ fn catalog() -> Vec<mcp.Tool> fails { mcp.Error } {
 fn answer(work: str, src: str, call: mcp.Tool.Call, mut prefix: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
     if call.name == "guide" {
         let _ = call.decode<Empty>()?
-        return "Survey, isolate a pure function, new_port, write cases.jsonl and record. Implement the Blood code yourself. Compare, fuzz, bench, gate, then android_build. Kotlin List<Double?> needs explicit warm-up nulls. Preserve average order and Wilder seed. ULong needs a string on the wire. Rust Option maps to explicit null, check overflow and borrowing. JS undefined differs from null, Number is f64, floor before clamping, arrays are objects and UTF-16 length differs from UTF-8 bytes. Tag exceptional floats. Object order is ignored. Keep SQL outside, pass rows as lists of objects. Review all commands first."
+        return "Survey, isolate a pure function, new_port, write cases.jsonl and record. Implement the Blood code yourself. Define a typed generator per function. Compare, fuzz, mutation, bench, gate, then android_build. Kotlin List<Double?> needs explicit warm-up nulls. Preserve average order and Wilder seed. ULong needs a string on the wire. Rust Option maps to explicit null, check overflow and borrowing. JS undefined differs from null, Number is f64, floor before clamping, arrays are objects and UTF-16 length differs from UTF-8 bytes. Tag exceptional floats. Object order is ignored. Keep SQL outside, pass rows as lists of objects. Review all commands first."
     }
     if call.name == "survey" {
         let p = checked(src,call.decode<Folder>()?.path)?
@@ -40,10 +41,12 @@ fn answer(work: str, src: str, call: mcp.Tool.Call, mut prefix: str) -> str need
     let m = std.json.decode<Manifest>(read("$dir/manifest.json")?)?
     prefix.push("absolute tolerance=${m.tolerance} (0 = bit-exact) | ")
     let hash = digest(read(checked(src,m.source)?)?)
-    let result = verify(dir,m,hash,call.name)?
-    if call.name == "gate" {
-        let extra = verify(dir,m,hash,"fuzz")?
-        return "$result. Fuzz: $extra"
+    let suites: Vec<Suite> = Vec.new()
+    let result = verify(dir,m,hash,call.name,mut suites)?
+    if call.name == "gate" || call.name == "mutation" {
+        let extra = verify(dir,m,hash,"fuzz",mut suites)?
+        let score = mutate(work,dir,m,suites)?
+        return "finished: $result. Fuzz: $extra. $score"
     }
     result
 }
