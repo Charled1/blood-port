@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+SECONDS=0
 bash scripts/build.sh
 bash scripts/prepare.sh
 . scripts/env.sh
-for folder in server driver examples/{indicators,hash,limits}; do
-    (cd "$folder"; blood check; blood lint; if [[ $folder != driver ]]; then blood test --engine vm; fi)
+pids=()
+for folder in server examples/{indicators,hash,limits}; do
+    (cd "$folder"; blood check; blood lint; blood test --engine vm) &
+    pids+=("$!")
 done
+for pid in "${pids[@]}"; do wait "$pid"; done
+(cd driver; blood check; blood lint)
 src=$(cygpath -am "${CLAVENT:-../claude-phone-master}")
 tmp=$(mktemp -d build/check.XXXXXX)
 echo "Protocol evidence in $tmp"
@@ -37,8 +42,8 @@ for id in 0 6 12; do
     expect $((id+1)) Recorded
     expect $((id+2)) '0 differences'
     expect $((id+3)) '0 differences'
-    expect $((id+4)) median
-    expect $((id+5)) 'finished:'
+    expect $((id+4)) "Calculation only"
+    expect $((id+5)) 'mutation score'
     expect $((id+6)) 'API 29'
 done
 for u in indicators hash limits; do
@@ -55,6 +60,7 @@ log="$tmp/tools.log"
     call 3 survey '{"path":"engine/packages/plugin-guard"}'
     call 4 new_port '{"unit":"draft","source":"engine/packages/plugin-guard/repeat-guard.js","functions":["normalize"],"types":"object"}'
     unit 5 gate draft
+    unit 10 mutation draft
     call 6 survey '{"path":"../outside"}'
     unit 7 record ../outside
     call 8 bench '{"unit":1}'
@@ -66,6 +72,7 @@ expect 3 sanitizeGuardLimits
 expect 4 Created
 expect 5 'no cases' error
 expect 5 'stub' error
+expect 10 "missing generator" error
 expect 6 unsafe error
 expect 7 invalid error
 expect 8 invalid error
@@ -75,7 +82,7 @@ expect 9 unsafe error
 mkdir "$tmp/stale" "$tmp/missing" "$tmp/edited"
 for d in stale missing edited; do cp examples/hash/{*.blood,*.json,*.jsonl} "$tmp/$d/"; done
 sed -i 's/"sha256": "[a-z0-9]*"/"sha256": "changed"/' "$tmp/stale/manifest.json"
-sed -i 's/"distance",/"uncovered","distance",/' "$tmp/missing/manifest.json"
+sed -i 's/^    "distance",/    "uncovered","distance",/' "$tmp/missing/manifest.json"
 head -1 examples/hash/cases.jsonl >> "$tmp/edited/cases.jsonl"
 log="$tmp/refusals.log"
 { init; unit 1 gate stale; unit 2 gate missing; unit 3 gate edited; } | build/blood-port.exe "$tmp" "$src" > "$log"
@@ -90,11 +97,11 @@ if command -v rustc >/dev/null; then
     sed -e 's|"source": ".*"|"source": "square.rs"|' -e "s/\"sha256\": \".*\"/\"sha256\": \"$sha\"/" \
         -e '/"functions": \[/,/\],/c\  "functions": ["square"],' \
         -e '/"original": \[/,/\],/c\  "original": ["./square.exe"],' examples/hash/manifest.json > "$tmp/rust/manifest.json"
-    echo '{"function":"square","n":-7}' > "$tmp/rust/cases.jsonl"
+    printf '%s\n' '{"function":"square","n":-7}' '{"function":"square","n":9999999999999999}' '{"function":"square","n":3}' > "$tmp/rust/cases.jsonl"
     log="$tmp/rust.log"
     { init; unit 1 record rust; } | build/blood-port.exe "$tmp" runner > "$log"
-    expect 1 'Recorded 1'
-    grep -q '"answers":"49' "$tmp/rust/recording.json"
+    expect 1 'Recorded 3'
+    grep -q '"answers":"49.*RunnerCrash.*9' "$tmp/rust/recording.json"
 fi
 # Use unchanged recordings and separate directories so no example is edited.
 mutant() {
@@ -108,20 +115,36 @@ mutant warmup indicators 's/i + 1 < c.period { result/i + 1 <= c.period { result
 mutant flat indicators 's/{ 50.0 }/{ 51.0 }/'
 mutant mean hash 's/avg\[i\] >= mean/avg[i] > mean/'
 mutant distance hash 's/distance(a,b) <= 6/distance(a,b) < 6/'
-log="$tmp/faults.log"
-{
-    init
-    id=0
-    for u in seed warmup flat mean distance; do
-        id=$((id+1))
-        unit "$id" compare "$u"
-        unit "$((id+10))" gate "$u"
-    done
-} | build/blood-port.exe "$tmp" "$src" > "$log"
-for id in 1 2 3 4 5; do
-    expect "$id" 'expected ' error
-    expect "$((id+10))" 'actual ' error
-    grep -F "\"id\":$id}" "$log" | cut -c1-160
+mutant m1 indicators 's/0\.000001/0.0001/'
+mutant m2 indicators 's/n < 22/n < 21/'
+mutant m3 indicators 's/n-c.period }/n-c.period+1 }/'
+mutant m4 indicators 's/larger((high\[i\]-last).abs(),(low\[i\]-last).abs())/(high[i]-last).abs()/'
+mutant m5 indicators 's/e\[n-3\]/e[n-2]/'
+mutant m6 indicators 's/i + 1 < c.period || i + 1 < c.slow/i + 1 < c.slow/'
+cp -r examples/local "$tmp/"
+# Exercise server-side splitting on a 5.4 MB request using real JVM answers.
+mkdir "$tmp/large"
+cp examples/hash/manifest.json "$tmp/large/"
+for _ in {1..6}; do
+    printf '{"function":"distance","a":"0","b":"1","ma":1,"mb":0,"padding":"%0900000d"}\n' 0
+done > "$tmp/large/cases.jsonl"
+log="$tmp/batches.log"
+{ init; unit 1 record large; } | build/blood-port.exe "$tmp" "$src" > "$log"
+expect 1 'Recorded 6'
+grep -q 'IllegalArgumentException' examples/indicators/recording.json
+grep -q '"answers":"1' "$tmp/large/recording.json"
+regression() {
+    local u=$1 log="$tmp/$1.log"
+    # The gate must stop before mutation builds when the comparison fails.
+    { init; unit 1 gate "$u"; } | build/blood-port.exe "$tmp" "$src" > "$log"
+    expect 1 'shortest input' error
+    expect 1 'actual ' error
+    printf '%s ' "$u"
+    grep -F '"id":1}' "$log" | cut -c1-225
+}
+for group in 'seed warmup flat mean' 'distance m1 m2 m3' 'm4 m5 m6'; do
+    pids=()
+    for u in $group; do regression "$u" & pids+=("$!"); done
+    for pid in "${pids[@]}"; do wait "$pid"; done
 done
-echo 'All protocol and mutation checks passed.'
-
+echo "All protocol and mutation checks passed in ${SECONDS}s."
