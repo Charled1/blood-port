@@ -65,7 +65,14 @@ fn candidates(lines: Vec<str>) -> Vec<Edit> {
     for i in 0..lines.len() {
         let found = false
         for bucket in buckets {
-            if i < bucket.len() { edits.push(bucket[i].clone()); found = true }
+            if i < bucket.len() {
+                found = true
+                let e = bucket[i]
+                let duplicate = for prior in edits {
+                    if prior.line == e.line && prior.after == e.after { break true }
+                } else { false }
+                if !duplicate { edits.push(e.clone()) }
+            }
         }
         if !found { break }
     }
@@ -234,6 +241,10 @@ fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>, sample: bool) ->
 test "operator mutations leave other lines intact" {
     let lines: Vec<str> = ["    if x <= 8 && y > 1 { return true }","    a + b"]
     let changes = candidates(lines)
+    let overlap: Vec<str> = ["    let k = 2.0 / (p.to_f64() + 1.0)"]
+    let matches = 0u64
+    for e in candidates(overlap) { if std.text.contains(e.after," + 2.0") { matches += 1 } }
+    assert matches == 1
     assert changes.len() >= 3
     assert std.text.contains(variant(lines,changes[0]),"if y > 1")
 }
