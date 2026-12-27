@@ -1,0 +1,10 @@
+build/
+.blood/
+*.exe
+*.so
+*.class
+*.jar
+local/
+recording.json
+*.h
+*.pdb

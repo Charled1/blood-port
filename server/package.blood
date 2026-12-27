@@ -1,0 +1,9 @@
+Package {
+    name: "port"
+    entry: "port.main"
+    caps: [.Env, .Fs, .Stdio, .Process, .Clock]
+    deps: [
+        Dep { name: "mcp", source: .Blood },
+        Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] },
+    ]
+}
