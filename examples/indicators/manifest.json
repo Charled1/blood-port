@@ -1,0 +1,47 @@
+{
+  "source": "futures/src/main/java/dev/clavent/futures/Indicators.kt",
+  "sha256": "136e4c2b1a743450e8028784fb13136b5ead1eabe2d20071999c3a4cb1d911d7",
+  "functions": [
+    "ema",
+    "rsi",
+    "macd",
+    "atr",
+    "extremeWick",
+    "trend4h"
+  ],
+  "types": "Double[] and optional highs/lows, positive periods -> nullable series, wick or trend",
+  "original": [
+    "java",
+    "-cp",
+    "../local;../local/*",
+    "Oracle"
+  ],
+  "build": [
+    "blood",
+    "build",
+    "unit.main",
+    "-o",
+    "unit.exe"
+  ],
+  "run": [
+    "./unit.exe"
+  ],
+  "version": [
+    "blood",
+    "--version"
+  ],
+  "android": [
+    "blood",
+    "build",
+    "unit",
+    "--target",
+    "android-arm64",
+    "--emit",
+    "cdylib",
+    "--emit-header",
+    "unit.h",
+    "-o",
+    "libunit.so"
+  ],
+  "tolerance": 0
+}

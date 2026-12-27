@@ -1,0 +1,44 @@
+{
+  "source": "tools/src/main/java/dev/clavent/tools/screen/PerceptualHash.kt",
+  "sha256": "bc5e933e29549907a60ddcb8a834a2bf512fa2dee609bcdddd35998300f8966c",
+  "functions": [
+    "fromPixels",
+    "distance",
+    "isSame"
+  ],
+  "types": "ARGB IntArray -> unsigned decimal bits and mean, hash pairs -> Int or Boolean",
+  "original": [
+    "java",
+    "-cp",
+    "../local;../local/*",
+    "Oracle"
+  ],
+  "build": [
+    "blood",
+    "build",
+    "unit.main",
+    "-o",
+    "unit.exe"
+  ],
+  "run": [
+    "./unit.exe"
+  ],
+  "version": [
+    "blood",
+    "--version"
+  ],
+  "android": [
+    "blood",
+    "build",
+    "unit",
+    "--target",
+    "android-arm64",
+    "--emit",
+    "cdylib",
+    "--emit-header",
+    "unit.h",
+    "-o",
+    "libunit.so"
+  ],
+  "tolerance": 0
+}

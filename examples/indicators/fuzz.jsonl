@@ -1,0 +1,3 @@
+{"function":"ema","values":[1,@int,7,10,3],"period":2}
+{"function":"rsi","values":[1,@int,7,10,3],"period":2}
+{"function":"atr","values":[1,@int,7,10,3],"period":2}

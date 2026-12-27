@@ -1,0 +1,41 @@
+{
+  "source": "engine/packages/plugin-guard/repeat-guard.js",
+  "sha256": "e00606c8d70d2628f16ea7cb39e066158e9016d098b91286efbebd3f2d215deb",
+  "functions": [
+    "sanitizeGuardLimits"
+  ],
+  "types": "unknown -> normalized guard limit groups and session caps",
+  "original": [
+    "node",
+    "../local/node.mjs",
+    "../local/guard.mjs"
+  ],
+  "build": [
+    "blood",
+    "build",
+    "unit.main",
+    "-o",
+    "unit.exe"
+  ],
+  "run": [
+    "./unit.exe"
+  ],
+  "version": [
+    "blood",
+    "--version"
+  ],
+  "android": [
+    "blood",
+    "build",
+    "unit",
+    "--target",
+    "android-arm64",
+    "--emit",
+    "cdylib",
+    "--emit-header",
+    "unit.h",
+    "-o",
+    "libunit.so"
+  ],
+  "tolerance": 0
+}

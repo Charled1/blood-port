@@ -1,0 +1,12 @@
+{"function":"sanitizeGuardLimits","args":[{"$undefined":true}]}
+{"function":"sanitizeGuardLimits","args":[null]}
+{"function":"sanitizeGuardLimits","args":["limits"]}
+{"function":"sanitizeGuardLimits","args":[42]}
+{"function":"sanitizeGuardLimits","args":[[]]}
+{"function":"sanitizeGuardLimits","args":[{}]}
+{"function":"sanitizeGuardLimits","args":[{"phone":{"toolTurnLimit":9999,"shapeLimit":0,"similarLimit":12.9,"toolWindowLimit":-3},"outward":{"shapeLimit":99,"similarLimit":99,"toolWindowLimit":99,"toolTurnLimit":99,"outwardWindowLimit":99,"outwardTurnLimit":99},"read":{"toolTurnLimit":9999},"stepLimit":99999}]}
+{"function":"sanitizeGuardLimits","args":[{"phone":{"toolTurnLimit":"many"},"whatever":1}]}
+{"function":"sanitizeGuardLimits","args":[{"write":{"shapeLimit":1}}]}
+{"function":"sanitizeGuardLimits","args":[{"phone":{"shapeLimit":2}}]}
+{"function":"sanitizeGuardLimits","args":[{"stepLimit":{"$float":"NaN"},"subagentMaxDepth":{"$float":"Infinity"},"subagentMaxParallel":{"$float":"-Infinity"},"loopContinueTimeoutSec":{"$float":"-0"}}]}
+{"function":"sanitizeGuardLimits","args":[{"stepLimit":67.4,"read":{"shapeLimit":3},"rows":[{"text":"İş 😀","amount":null}]}]}
