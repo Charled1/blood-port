@@ -1,0 +1,6 @@
+{"function":"shipping","args":[{"price":5000,"count":1,"member":false}]}
+{"function":"shipping","args":[{"price":4999,"count":1,"member":false}]}
+{"function":"shipping","args":[{"price":100,"count":10,"member":false}]}
+{"function":"shipping","args":[{"price":100,"count":11,"member":false}]}
+{"function":"shipping","args":[{"price":100,"count":1,"member":true}]}
+{"function":"shipping","args":[{"price":0,"count":0,"member":false}]}

@@ -12,7 +12,7 @@ for folder in server examples/{indicators,hash,limits}; do
 done
 for pid in "${pids[@]}"; do wait "$pid"; done
 (cd driver; blood check; blood lint)
-src=$(cygpath -am "${CLAVENT:-../claude-phone-master}")
+src=$(cygpath -am "${CLAVENT:-../Clavent}")
 tmp=$(mktemp -d build/check.XXXXXX)
 echo "Protocol evidence in $tmp"
 init() {

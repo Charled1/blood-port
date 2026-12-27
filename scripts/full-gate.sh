@@ -5,7 +5,7 @@ SECONDS=0
 bash scripts/build.sh
 bash scripts/prepare.sh
 . scripts/env.sh
-src=$(cygpath -am "${CLAVENT:-../claude-phone-master}")
+src=$(cygpath -am "${CLAVENT:-../Clavent}")
 tmp=$(mktemp -d build/check.XXXXXX)
 echo "Protocol evidence in $tmp"
 init() {

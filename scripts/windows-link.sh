@@ -5,7 +5,7 @@
 command -v gcc > /dev/null || lack "gcc" "Install MinGW-w64 with UCRT and add its bin folder to PATH, for example: winget install BrechtSanders.WinLibs.POSIX.UCRT"
 LLVM="$(ls -d "$NDK"/toolchains/llvm/prebuilt/windows-x86_64/bin)"
 : "${MINGW_LIB:=$(gcc -print-file-name=libkernel32.a | xargs dirname)}"
-LINK=$(cygpath -u "${PORT_LINK:-E:/blood-tools/blood-port-build/link}")
+LINK=$(cygpath -u "${PORT_LINK:-$PWD/build/link}")
 mkdir -p "$LINK/bin" "$LINK/lib"
 [ -e "$LINK/bin/lld-link.exe" ] || { cp "$LLVM"/clang.exe "$LLVM"/*.dll "$LINK/bin/"; cp "$LLVM/ld.lld.exe" "$LINK/bin/lld-link.exe"; }
 for pair in kernel32 ucrt vcruntime:vcruntime140 bcrypt ws2_32 synchronization; do

@@ -1,0 +1,77 @@
+{
+  "source": "shipping.mjs",
+  "sha256": "868e3738162d26b8d8ee12334cc6975311785a038304f50a6094c0b032e23acb",
+  "functions": [
+    "shipping"
+  ],
+  "types": "{price, count, member} -> cents",
+  "original": [
+    "node",
+    "../../../runner/node.mjs",
+    "../../source/shipping.mjs"
+  ],
+  "build": [
+    "blood",
+    "build",
+    "unit.main",
+    "-o",
+    "unit.exe"
+  ],
+  "run": [
+    "./unit.exe"
+  ],
+  "version": [
+    "blood",
+    "--version"
+  ],
+  "android": [
+    "blood",
+    "build",
+    "unit",
+    "--target",
+    "android-arm64",
+    "--emit",
+    "cdylib",
+    "--emit-header",
+    "unit.h",
+    "-o",
+    "libunit.so"
+  ],
+  "tolerance": 0,
+  "jni": "JNIEXPORT jlong JNICALL Java_demo_Port_shipping(JNIEnv* e,jobject o,jlong p,jlong c,jboolean m){return port_shipping(p,c,m);} Kotlin: external fun shipping(price:Long,count:Long,member:Boolean):Long",
+  "seed": 1729,
+  "samples": 300,
+  "generators": [
+    {
+      "function": "shipping",
+      "fields": {
+        "args": {
+          "type": "list",
+          "minLength": 1,
+          "maxLength": 1,
+          "item": {
+            "type": "object",
+            "fields": {
+              "price": {
+                "type": "int",
+                "min": 0,
+                "max": 900
+              },
+              "count": {
+                "type": "int",
+                "min": 0,
+                "max": 20
+              },
+              "member": {
+                "type": "bool"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "runner_files": [],
+  "mutation_seconds": 600,
+  "equivalent": []
+}

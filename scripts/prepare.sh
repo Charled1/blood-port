@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-src=$(cygpath -u "${CLAVENT:-../claude-phone-master}")
+src=$(cygpath -u "${CLAVENT:-../Clavent}")
 cache=$(cygpath -u "${GRADLE_USER_HOME:-$HOME/.gradle}")/caches/modules-2/files-2.1
-export PATH="$(cygpath -u "${JAVA_HOME:-$HOME/Android/jdk}")/bin:$PATH"
+if [ -n "${JAVA_HOME:-}" ]; then export PATH="$(cygpath -u "$JAVA_HOME")/bin:$PATH"; fi
 mkdir -p examples/local/dev/clavent/tools
 cp -r "$src/futures/build/tmp/kotlin-classes/debug/dev/clavent/futures" examples/local/dev/clavent/
 cp -r "$src/tools/build/tmp/kotlin-classes/debug/dev/clavent/tools/screen" examples/local/dev/clavent/tools/

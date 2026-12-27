@@ -1,0 +1,32 @@
+namespace unit;
+
+@derive(std.Json, Copy)
+struct Order { price: i64, count: i64, member: bool }
+
+@derive(std.Json)
+struct Input { args: Vec<Order> }
+
+fn prepare(line: str) -> Input fails { std.json.Bad } { std.json.decode<Input>(line)? }
+
+fn calculate(c: Input) -> i64 {
+    let o = c.args[0]
+    shipping(o.price,o.count,o.member)
+}
+
+fn consume(a: i64) { let _ = a.black_box() }
+
+fn encode(a: i64) -> str { std.json.encode(a) }
+
+fn shipping(price: i64, count: i64, member: bool) -> i64 {
+    let sum = price * count
+    if member || sum >= 5000 { return 0 }
+    if count > 10 { 1295 } else { 795 }
+}
+
+@export("port_shipping")
+pub fn exported(price: i64, count: i64, member: bool) -> i64 { shipping(price,count,member) }
+
+test "free from fifty" {
+    assert shipping(5000,1,false) == 0
+    assert shipping(4999,1,false) == 795
+}
