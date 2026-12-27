@@ -17,10 +17,33 @@ fn create(work: str, src: str, a: Create) -> str needs { std.sys.Fs } fails { St
     if !id(a.unit) || !safe(a.unit) || a.functions.len() == 0 { fail Stop { why: "expected unit, functions" } }
     let dir = "$work/${a.unit}"
     let code = "namespace unit;\n"
+    let dispatch = ""
     for name in a.functions {
         if !id(name) { fail Stop { why: "invalid function" } }
-        code.push("fn $name(input: std.json.Value) -> std.json.Value { // PORT_STUB\n    input.clone()\n}\n")
+        dispatch.push("    if name == \"$name\" { return handle_$name(input).encode() }\n")
+        code.push("fn handle_$name(input: std.json.Value) -> std.json.Value { // PORT_STUB\n    input.clone()\n}\n")
     }
+    code.push(r#"
+fn answer(line: str) -> str fails { std.json.Bad } {
+    let input = std.json.Value.parse(line)?
+    let .Some(key) = input.get_view("function") else { return "null" }
+    let .Some(name) = key.as_str() else { return "null" }
+"#)
+    code.push(dispatch)
+    code.push(r#"    "null"
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    try {
+        let b = std.sys.Stdio.read_all_bytes(4194304)?
+        for line in std.text.lines(std.bytes.to_str(b.into_vec())?) {
+            let text = answer(line)?
+            std.sys.Stdio.write_out("$text\n")?
+        }
+        0
+    } catch { _ => { std.sys.Stdio.eprintln("invalid case"); 1 } }
+}
+"#)
     let m = Manifest {
         source: a.source.clone(), sha256: digest(read(checked(src,a.source)?)?), functions: a.functions.clone(), types: a.types.clone(),
         original: [], build: ["blood","build","unit.main","-o","unit.exe"], run: ["./unit.exe"],
@@ -32,7 +55,7 @@ fn create(work: str, src: str, a: Create) -> str needs { std.sys.Fs } fails { St
     save("$dir/unit.blood", code)?
     save("$dir/cases.jsonl","")?
     save("$dir/fuzz.jsonl","")?
-    "Created $dir. Set original in manifest.json, implement unit.main, replace PORT_STUB functions and add cases."
+    "Created $dir. Set original in manifest.json, replace PORT_STUB functions and add cases."
 }
 
 fn fuzz(templates: str) -> str fails { Stop } {
@@ -140,6 +163,15 @@ fn verify(dir: str, m: Manifest, hash: str, op: str) -> str needs { std.sys.Env,
         if data.len() > 4194304 { fail Stop { why: "recording too large" } }
         save(path,data)?
         return "Recorded ${cases.len()} cases, SHA-256 $hash"
+    }
+    if op == "bench" {
+        let live = std.text.lines(invoke(dir,m.original,input)?)
+        if live.len() != answers.len() { fail Stop { why: "original changed answer count" } }
+        for i in 0..answers.len() {
+            if !equal(std.json.Value.parse(answers[i])?,std.json.Value.parse(live[i])?,m.tolerance) {
+                fail Stop { why: "original changed at case $i" }
+            }
+        }
     }
     let _ = invoke(dir,m.build,"")?
     let actual = std.text.lines(invoke(dir,m.run,input)?)

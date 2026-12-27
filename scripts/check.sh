@@ -70,6 +70,32 @@ expect 6 unsafe error
 expect 7 invalid error
 expect 8 invalid error
 expect 9 unsafe error
+(cd "$tmp/draft"; blood check; blood lint)
+# Refuse to reuse a recording after edits to the pinned source or input.
+mkdir "$tmp/stale" "$tmp/missing" "$tmp/edited"
+for d in stale missing edited; do cp examples/hash/{*.blood,*.json,*.jsonl} "$tmp/$d/"; done
+sed -i 's/"sha256": "[a-z0-9]*"/"sha256": "changed"/' "$tmp/stale/manifest.json"
+sed -i 's/"distance",/"uncovered","distance",/' "$tmp/missing/manifest.json"
+head -1 examples/hash/cases.jsonl >> "$tmp/edited/cases.jsonl"
+log="$tmp/refusals.log"
+{ init; unit 1 gate stale; unit 2 gate missing; unit 3 gate edited; } | build/blood-port.exe "$tmp" "$src" > "$log"
+expect 1 'source hash changed' error
+expect 2 'no cases for uncovered' error
+expect 3 'inputs or command changed' error
+# The Rust adapter deliberately accepts one compact shape.
+if command -v rustc >/dev/null; then
+    mkdir "$tmp/rust"
+    rustc "+${RUST_TOOLCHAIN:-stable-x86_64-pc-windows-gnu}" runner/square.rs -o "$tmp/rust/square.exe"
+    sha=$(sha256sum runner/square.rs | cut -d' ' -f1)
+    sed -e 's|"source": ".*"|"source": "square.rs"|' -e "s/\"sha256\": \".*\"/\"sha256\": \"$sha\"/" \
+        -e '/"functions": \[/,/\],/c\  "functions": ["square"],' \
+        -e '/"original": \[/,/\],/c\  "original": ["./square.exe"],' examples/hash/manifest.json > "$tmp/rust/manifest.json"
+    echo '{"function":"square","n":-7}' > "$tmp/rust/cases.jsonl"
+    log="$tmp/rust.log"
+    { init; unit 1 record rust; } | build/blood-port.exe "$tmp" runner > "$log"
+    expect 1 'Recorded 1'
+    grep -q '"answers":"49' "$tmp/rust/recording.json"
+fi
 # Use unchanged recordings and separate directories so no example is edited.
 mutant() {
     mkdir "$tmp/$1"

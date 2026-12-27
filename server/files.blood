@@ -43,15 +43,26 @@ fn save(p: str, s: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 
 fn inspect(s: str) -> str {
     let flags = ""
-    for token in ["android.","compose.","suspend ","coroutines","java.io","std::fs","File(","http","socket","reflect","Double","f64","String","Unicode","import ","export ","require(","module.exports","node:","async ","await ","=>","Object.","...","RegExp","/g","Number","Math.","JSON.",".length","charAt","[", "fetch("] {
+    if std.text.contains(s,"android.") || std.text.contains(s,"compose.") { flags.push(" isolate platform UI;") }
+    if std.text.contains(s,"require(") || std.text.contains(s,"module.exports") { flags.push(" CommonJS;") }
+    if std.text.contains(s,"import ") || std.text.contains(s,"export ") { flags.push(" imports/exports;") }
+    if std.text.contains(s,"=>") { flags.push(" possible closure;") }
+    if std.text.contains(s,".length") || std.text.contains(s,"charAt(") { flags.push(" check UTF-16 indexing;") }
+    if std.text.contains(s,"/g") || std.text.contains(s,"RegExp") || std.text.contains(s,"= /") { flags.push(" regex;") }
+    if std.text.contains(s,"Double") || std.text.contains(s,"f64") || std.text.contains(s,"Math.") { flags.push(" check rounding;") }
+    if std.text.contains(s,"Object.") || std.text.contains(s,"...") || std.text.contains(s,"JSON.") { flags.push(" dynamic object shape;") }
+    if std.text.contains(s,"async ") || std.text.contains(s,"await ") || std.text.contains(s,"suspend ") { flags.push(" async boundary;") }
+    if flags == "" { flags.push(" review for pure logic;") }
+    flags.push(" tokens:")
+    for token in ["android.","compose.","suspend ","coroutines","java.io","std::fs","std::io","std::net","kotlinx.","tokio","File(","http","socket","reflect","Double","f64","String","Unicode","import ","export ","require(","module.exports","node:","async ","await ","=>","Object.","...","RegExp","/g","Number","Math.","JSON.",".length","charAt","[", "fetch("] {
         if std.text.contains(s,token) { flags.push(" $token") }
     }
     flags.push(" | functions")
     for line in std.text.lines(s) {
-        for prefix in ["fun ", "fn ", "function ", "const "] {
+        for prefix in ["fun ", "fn ", "function ", "const ","let ","var "] {
             let parts = std.text.split(line,prefix)
-            if parts.len() < 2 || prefix == "const " && !std.text.contains(line,"=>") { continue }
-            let name = std.text.split(std.text.split(parts[1],"(")[0]," ")[0]
+            if parts.len() < 2 || (prefix == "const " || prefix == "let " || prefix == "var ") && !std.text.contains(line,"=>") { continue }
+            let name = std.text.split(std.text.split(std.text.split(std.text.split(parts[1],"(")[0]," ")[0],"=")[0],"<")[0]
             if id(name) { flags.push(" $name") }
         }
     }

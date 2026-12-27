@@ -4,7 +4,7 @@ fn equal(a: std.json.Value, b: std.json.Value, tol: f64) -> bool {
     if a is .Number(x) {
         let .Number(y) = b else { return false }
         if x.text == y.text { return true }
-        if a.as_i64() is .Some && b.as_i64() is .Some { return false }
+        if (a.as_i64() is .Some || a.as_u64() is .Some) && (b.as_i64() is .Some || b.as_u64() is .Some) { return false }
         let .Some(l) = a.as_f64() else { return false }
         let .Some(r) = b.as_f64() else { return false }
         return l.to_bits() == r.to_bits() || (tol > 0.0 && (l - r).abs() <= tol)
@@ -28,7 +28,10 @@ fn equal(a: std.json.Value, b: std.json.Value, tol: f64) -> bool {
 
 test "nested answers preserve signed zero, Unicode, exceptional tags and nulls" {
     let a = std.json.Value.parse(r#"["NaN","Infinity","-Infinity","İş😀",null,[],-0.0]"#)?
-    assert equal(a, a, 0.0)
+    assert equal(a, std.json.Value.parse(a.encode())?, 0.0)
+    assert !equal(std.json.Value.parse("18446744073709551614")?,std.json.Value.parse("18446744073709551615")?,0.0)
+    assert equal(std.json.Value.parse(r#"{"x":1,"y":null}"#)?,std.json.Value.parse(r#"{"y":null,"x":1}"#)?,0.0)
+    assert !equal(std.json.Value.parse(r#"{"$undefined":true}"#)?,.Null,0.0)
     assert !equal(std.json.Value.parse("-0.0")?, std.json.Value.parse("0.0")?, 0.0)
     assert equal(std.json.Value.parse("0.125")?, std.json.Value.parse("0.126")?, 0.002)
 }
