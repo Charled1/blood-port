@@ -1,0 +1,16 @@
+a1	indicators	compare	        if prev - last > eps && c.values[n-1] < last { return .Trend("DOWN") }	        if prev - last > eps && c.values[n-1] <= last { return .Trend("DOWN") }
+a2	indicators	fuzz	        let span = larger(high[i]-low[i],larger((high[i]-last).abs(),(low[i]-last).abs()))	        let span = larger(high[i]-low[i],larger((high[i]-last).abs(),(low[i]-low[i-1]).abs()))
+a3	indicators	compare	        else { out.push(.Some(Triple { macd: line[i], signal: sig[i], hist: line[i]-sig[i] })) }	        else { out.push(.Some(Triple { macd: line[i], signal: sig[i], hist: sig[i]-line[i] })) }
+a4	indicators	fuzz	        let e = ema(c.values,20)	        let e = ema(c.values,21)
+a5	indicators	fuzz	        if prev - last > eps && c.values[n-1] < last { return .Trend("DOWN") }	        if prev - last > 0.0 && c.values[n-1] < last { return .Trend("DOWN") }
+b1	hash	fuzz	            sums[cell] += (r*299 + g*587 + (p & 255)*114)/1000	            sums[cell] += (r*298 + g*587 + (p & 255)*114)/1000
+b2	hash	compare	    for i in 0..64 { if avg[i] >= mean { bits = bits | (1u64 << i) } }	    for i in 0..64 { if avg[i] > mean { bits = bits | (1u64 << i) } }
+b3	hash	compare	    .Image { bits, mean: (mean + 0.5).to_u64() }	    .Image { bits, mean: (mean + 0.4).to_u64() }
+b4	hash	compare	    distance(a,b) <= 6 && (ma - mb).abs() <= 8	    distance(a,b) <= 6 && (ma - mb).abs() <= 9
+b5	hash	compare	            let cell = (y*8/h)*8 + x*8/w	            let cell = (y*8/h)*8 + x*8/h
+b6	hash	compare	    if w < 8 || h < 8 || h > c.pixels.len() / w { return .Invalid }	    if w < 8 || h > c.pixels.len() / w { return .Invalid }
+c1	limits	compare	    out.push("OUTWARD",group(src,"OUTWARD",1,[6,6,6,8],[3,3,3,4],2))	    out.push("OUTWARD",group(src,"OUTWARD",1,[6,6,7,8],[3,3,3,4],2))
+c2	limits	compare	        if i == 0 && x < warning { warning = x }	        if i == 1 && x < warning { warning = x }
+c3	limits	compare	    out.push("subagentMaxDepth",std.json.Value.from_u64(limit(src,"subagentMaxDepth",1,5,3)))	    out.push("subagentMaxDepth",std.json.Value.from_u64(limit(src,"subagentMaxDepth",1,6,3)))
+c4	limits	compare	        let floor = if cls == "PHONE" && i == 3 { 10u64 } else { lo }	        let floor = if cls == "PHONE" && i == 3 { 9u64 } else { lo }
+c5	limits	compare	    out.push("loopContinueTimeoutSec",std.json.Value.from_u64(limit(src,"loopContinueTimeoutSec",10,300,60)))	    out.push("loopContinueTimeoutSec",std.json.Value.from_u64(limit(src,"loopContinueTimeoutSec",10,300,61)))

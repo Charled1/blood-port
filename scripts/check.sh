@@ -32,7 +32,7 @@ log="$tmp/examples.log"
     init
     id=0
     for u in indicators hash limits; do
-        for op in record compare fuzz bench gate android_build; do
+        for op in record compare fuzz bench mutation android_build; do
             id=$((id+1))
             unit "$id" "$op" "$u"
         done
@@ -43,7 +43,7 @@ for id in 0 6 12; do
     expect $((id+2)) '0 differences'
     expect $((id+3)) '0 differences'
     expect $((id+4)) "Calculation only"
-    expect $((id+5)) 'mutation score'
+    expect $((id+5)) 'sample only'
     expect $((id+6)) 'API 29'
 done
 for u in indicators hash limits; do
@@ -121,6 +121,15 @@ mutant m3 indicators 's/n-c.period }/n-c.period+1 }/'
 mutant m4 indicators 's/larger((high\[i\]-last).abs(),(low\[i\]-last).abs())/(high[i]-last).abs()/'
 mutant m5 indicators 's/e\[n-3\]/e[n-2]/'
 mutant m6 indicators 's/i + 1 < c.period || i + 1 < c.slow/i + 1 < c.slow/'
+declare -A method
+for u in m1 m2 m3 m5 m6; do method[$u]=fuzz; done
+while IFS=$'\t' read -r fault unit_name tool before after; do
+    mkdir "$tmp/$fault"
+    cp examples/"$unit_name"/{*.blood,*.json,*.jsonl} "$tmp/$fault/"
+    awk -v old="$before" -v new="$after" '$0 == old { $0=new; changed++ } { print } END { if(changed != 1) exit 1 }' \
+        "examples/$unit_name/unit.blood" > "$tmp/$fault/unit.blood"
+    method[$fault]=$tool
+done < scripts/faults.tsv
 cp -r examples/local "$tmp/"
 # Exercise server-side splitting on a 5.4 MB request using real JVM answers.
 mkdir "$tmp/large"
@@ -134,17 +143,22 @@ expect 1 'Recorded 6'
 grep -q 'IllegalArgumentException' examples/indicators/recording.json
 grep -q '"answers":"1' "$tmp/large/recording.json"
 regression() {
-    local u=$1 log="$tmp/$1.log"
-    # The gate must stop before mutation builds when the comparison fails.
-    { init; unit 1 gate "$u"; } | build/blood-port.exe "$tmp" "$src" > "$log"
+    local u=$1 slot=$2 log="$tmp/$1.log"
+    mkdir -p "$tmp/$slot"
+    cp "$tmp/$u"/{*.blood,*.json,*.jsonl} "$tmp/$slot/"
+    { init; unit 1 "${method[$u]:-compare}" "$slot"; if [[ $u == b5 ]]; then unit 2 fuzz "$slot"; fi; } | build/blood-port.exe "$tmp" "$src" > "$log"
     expect 1 'shortest input' error
     expect 1 'actual ' error
+    if [[ $u == b5 ]]; then
+        expect 2 'input ' error
+        expect 2 'RunnerCrash' error
+    fi
     printf '%s ' "$u"
     grep -F '"id":1}' "$log" | cut -c1-225
 }
-for group in 'seed warmup flat mean' 'distance m1 m2 m3' 'm4 m5 m6'; do
+for group in 'seed warmup flat mean' 'distance m1 m2 m3' 'm4 m5 m6 a1' 'a2 a3 a4 a5' 'b1 b2 b3 b4' 'b5 b6 c1 c2' 'c3 c4 c5'; do
     pids=()
-    for u in $group; do regression "$u" & pids+=("$!"); done
+    for u in $group; do regression "$u" "slot${#pids[@]}" & pids+=("$!"); done
     for pid in "${pids[@]}"; do wait "$pid"; done
 done
 echo "All protocol and mutation checks passed in ${SECONDS}s."
