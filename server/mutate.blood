@@ -3,8 +3,11 @@ namespace port;
 @derive(std.Json)
 struct Exception { id: str, reason: str }
 struct Edit { line: u64, before: str, after: str }
-struct Suite { input: str, expected: str }
-struct Score { ran: u64, caught: u64, refused: bool, details: str }
+struct Suite { input: str, expected: str, version: str, reference_ms: u64 }
+struct Score {
+    ran: u64 = 0, caught: u64 = 0, refused: bool = false, details: str = "",
+    builds: u64 = 0, runs: u64 = 0, cached: u64 = 0, invalid: u64 = 0
+}
 
 fn candidate(mut edits: Vec<Edit>, i: u64, line: str, old: str, revised: str) {
     let parts = std.text.split(line,old)
@@ -29,12 +32,22 @@ fn candidates(lines: Vec<str>) -> Vec<Edit> {
         let line = lines[i]
         let s = std.text.trim(line)
         if std.text.starts_with(s,"test ") { break }
-        if !std.text.starts_with(s,"if ") { continue }
+        if std.text.starts_with(s,"//") { continue }
         for join in [" && "," || "] {
-            let parts = std.text.split(line,join)
-            if parts.len() >= 2 && !std.text.contains(parts[0],"{") {
-                let changed = std.text.replace(line,"${parts[0]}$join","    if ")
-                removed.push(Edit { line: i, before: line.clone(), after: changed })
+            if !std.text.contains(line,join) { continue }
+            let prefix = std.text.split(line,"if ")
+            let parts = if prefix.len() == 2 { std.text.split(prefix[1]," {") } else { std.text.split(s," {") }
+            let expr = parts[0]
+            let terms = std.text.split(expr,join)
+            if terms.len() < 2 { continue }
+            for drop in 0..terms.len() {
+                let replacement = ""
+                for j in 0..terms.len() {
+                    if j == drop { continue }
+                    if replacement != "" { replacement.push(join) }
+                    replacement.push(terms[j])
+                }
+                candidate(mut removed,i,line,expr,replacement)
             }
         }
     }
@@ -68,8 +81,49 @@ fn variant(lines: Vec<str>, e: Edit) -> str {
     s
 }
 
+fn changed(e: Edit) -> str {
+    "unit.blood:${e.line+1} ${std.text.trim(e.before)} -> ${std.text.trim(e.after)}"
+}
+
+fn inputs(work: str, dir: str, m: Manifest, suites: Vec<Suite>) -> str needs { std.sys.Fs } fails { std.sys.IoError, Stop } {
+    let fingerprint = "mutation-v3 ${m.sha256} ${m.seed} ${m.samples} ${m.tolerance}"
+    fingerprint.push(std.json.encode(m.generators))
+    fingerprint.push(std.json.encode(m.original))
+    fingerprint.push(std.json.encode(m.build))
+    fingerprint.push(std.json.encode(m.run))
+    for s in suites {
+        fingerprint.push(s.version)
+        fingerprint.push(digest(s.input))
+        fingerprint.push(digest(s.expected))
+    }
+    for file in std.sys.Fs.list(dir)? {
+        let n = file.name
+        if std.text.ends_with(n,".blood") || n == "package.lock" {
+            fingerprint.push("$n=${digest(read("$dir/$n")?)}")
+        }
+    }
+    for name in m.runner_files {
+        let file = checked(work,name)?
+        let st = std.sys.Fs.lstat(file)?
+        if !(st.kind is .File) || st.len > 67108864 { fail Stop { why: "invalid runner file $name" } }
+        let h = std.enc.hex_32(std.crypto.sha256(std.sys.Fs.read(file)?))
+        fingerprint.push("$name=$h")
+    }
+    digest(fingerprint)
+}
+
+fn cache_folder(root: str, name: str) -> str needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    let p = "$root/$name"
+    if !std.sys.Fs.exists(p)? { std.sys.Fs.create_dir(p)? }
+    if !(std.sys.Fs.lstat(p)?.kind is .Dir) { fail Stop { why: "unsafe mutation cache" } }
+    p
+}
+
 fn killed(path: str, m: Manifest, suite: Suite) -> bool needs { std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError, std.json.Bad } {
-    let output = batch(path,m.run,suite.input)?
+    let output = try { batch(path,m.run,suite.input,true)? } catch {
+        Stop { why } => { if why == "mutant crashed" { return true }; fail Stop { why } },
+        _ => ?
+    }
     let actual = std.text.lines(output)
     let expected = std.text.lines(suite.expected)
     if actual.len() != expected.len() { return true }
@@ -79,69 +133,102 @@ fn killed(path: str, m: Manifest, suite: Suite) -> bool needs { std.sys.Process,
     false
 }
 
-fn wave(dir: str, temp: str, m: Manifest, lines: Vec<str>, edits: Vec<Edit>, suites: Vec<Suite>, start: u64, end: u64, mut score: Score) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError, std.json.Bad } {
+fn record_score(mut score: Score, status: str, e: Edit, m: Manifest) fails { Stop } {
+    let change = changed(e)
+    if status == "noncompiling" {
+        score.invalid += 1
+        score.details.push("\nnoncompiling $change")
+        return
+    }
+    score.ran += 1
+    if status == "caught" { score.caught += 1; return }
+    if status != "survived" { fail Stop { why: "corrupt mutation record" } }
+    let key = digest(change)
+    let reason = ""
+    for item in m.equivalent {
+        if item.id == key && std.text.starts_with(item.reason,"same behaviour because ") && std.text.trim(item.reason).len() > 23 { reason = item.reason.clone() }
+    }
+    if reason == "" { score.refused = true }
+    score.details.push("\nsurvivor $change id=$key $reason")
+}
+
+fn build_wave(dir: str, temp: str, cache: str, m: Manifest, lines: Vec<str>, edits: Vec<Edit>, suites: Vec<Suite>, deadline: u64, mut score: Score) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
     let commands: Vec<std.sys.Command> = Vec.new()
-    for i in start..end {
+    for i in 0..edits.len() {
         let path = "$temp/m$i"
-        std.sys.Fs.create_dir(path)?
-        for entry in std.sys.Fs.list(dir)? {
-            let n = entry.name
-            if !safe(n) || !(entry.kind is .File) { continue }
-            if n == "unit.blood" { save("$path/$n",variant(lines,edits[i]))? }
-            else if std.text.ends_with(n,".blood") || n == "package.lock" { save("$path/$n",read("$dir/$n")?)? }
+        if !std.sys.Fs.exists(path)? {
+            std.sys.Fs.create_dir(path)?
+            for entry in std.sys.Fs.list(dir)? {
+                let n = entry.name
+                if !safe(n) || !(entry.kind is .File) || n == "unit.blood" { continue }
+                if std.text.ends_with(n,".blood") || n == "package.lock" { save("$path/$n",read("$dir/$n")?)? }
+            }
         }
+        save("$path/unit.blood",variant(lines,edits[i]))?
         let cmd = std.sys.command(m.build[0])
         for j in 1..m.build.len() { std.sys.arg(mut cmd,m.build[j]) }
         cmd.cwd = path.clone()
         cmd.stdout = .Null
         cmd.stderr = .Null
-        cmd.timeout_ns = 60000000000
+        let now = std.sys.Clock.now()
+        if now >= deadline { return }
+        cmd.timeout_ns = if deadline-now < 60000000000 { deadline-now } else { 60000000000u64 }
         commands.push(move cmd)
     }
+    let start = std.sys.Clock.now()
     let builds = std.sys.run_batch(commands,4)?
-    for i in start..end {
+    let built = std.sys.Clock.now()
+    score.builds += built-start
+    for i in 0..edits.len() {
+        if builds[i].timed_out || std.sys.Clock.now() >= deadline { continue }
         let e = edits[i]
-        let change = "unit.blood:${e.line+1} ${std.text.trim(e.before)} -> ${std.text.trim(e.after)}"
-        if builds[i-start].timed_out { fail Stop { why: "mutation build timeout $change" } }
-        if !(builds[i-start].status is .Code(0)) {
-            score.details.push("\nnoncompiling $change")
-            continue
+        let status = if !(builds[i].status is .Code(0)) { "noncompiling" } else {
+            let caught = for suite in suites { if killed("$temp/m$i",m,suite)? { break true } } else { false }
+            if caught { "caught" } else { "survived" }
         }
-        score.ran += 1
-        let caught = for suite in suites { if killed("$temp/m$i",m,suite)? { break true } } else { false }
-        if caught { score.caught += 1; continue }
-        let key = digest(change)
-        let reason = ""
-        for item in m.equivalent {
-            if item.id == key && std.text.starts_with(item.reason,"same behaviour because ") && std.text.trim(item.reason).len() > 23 { reason = item.reason.clone() }
-        }
-        if reason == "" { score.refused = true }
-        score.details.push("\nsurvivor $change id=$key $reason")
+        let id = digest(changed(e))
+        save("$cache/$id",status)?
+        record_score(mut score,status,e,m)?
     }
+    score.runs += std.sys.Clock.now()-built
 }
 
-fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
+fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>, sample: bool) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
+    let started = std.sys.Clock.now()
     let lines = std.text.lines(read("$dir/unit.blood")?)
     let edits = candidates(lines)
-    if m.mutation_limit < 1 || m.mutation_limit > 12 { fail Stop { why: "mutation_limit must be 1..12" } }
-    let limit = if edits.len() < m.mutation_limit { edits.len() } else { m.mutation_limit }
-    let started = std.sys.Clock.now()
-    let score = Score { ran: 0, caught: 0, refused: false, details: "" }
-    let pos = 0u64
-    while pos < limit {
-        if std.sys.Clock.now()-started > 180000000000 { fail Stop { why: "mutation deadline, skipped ${edits.len()-pos}" } }
-        let end = if pos+4 < limit { pos+4 } else { limit }
-        let temp = "$work/.mutations_${started}_$pos"
-        std.sys.Fs.create_dir(temp)?
-        try { wave(dir,temp,m,lines,edits,suites,pos,end,mut score)? } catch {
-            failure => { std.sys.Fs.remove_tree(temp)?; fail failure }
-        }
-        std.sys.Fs.remove_tree(temp)?
-        pos = end
+    let limit = if sample && edits.len() > m.mutation_limit { m.mutation_limit } else { edits.len() }
+    if m.mutation_seconds > 86400 { fail Stop { why: "mutation_seconds cannot exceed one day" } }
+    let deadline = started + m.mutation_seconds*1000000000
+    let score = Score {}
+    let cache = cache_folder(cache_folder(work,".mutation-cache")?,inputs(work,dir,m,suites)?)?
+    let todo: Vec<Edit> = Vec.new()
+    for i in 0..limit {
+        let id = digest(changed(edits[i]))
+        if std.sys.Fs.exists("$cache/$id")? {
+            record_score(mut score,read("$cache/$id")?,edits[i],m)?
+            score.cached += 1
+        } else { todo.push(edits[i].clone()) }
     }
-    let report = "mutation score ${score.caught}/${score.ran}, ${limit-score.ran} noncompiling, ${edits.len()-limit} skipped by limit${score.details}"
+    let temp = "$work/.mutations_$started"
+    std.sys.Fs.create_dir(temp)?
+    try {
+        let pos = 0u64
+        while pos < todo.len() && std.sys.Clock.now() < deadline {
+            let group: Vec<Edit> = Vec.new()
+            while pos < todo.len() && group.len() < 4 { group.push(todo[pos].clone()); pos += 1 }
+            build_wave(dir,temp,cache,m,lines,group,suites,deadline,mut score)?
+        }
+    } catch { failure => { std.sys.Fs.remove_tree(temp)?; fail failure } }
+    std.sys.Fs.remove_tree(temp)?
+    let left = limit-score.ran-score.invalid
+    let mode = if sample { "sample only, ${edits.len()-limit} skipped" } else { "full" }
+    let reference = suites[0].reference_ms + suites[1].reference_ms
+    let report = "$mode mutation score ${score.caught}/${score.ran}, ${score.invalid} noncompiling, ${score.cached} cached. ms original/recording $reference, builds ${score.builds/1000000}, mutant runs ${score.runs/1000000}${score.details}"
+    if left > 0 { fail Stop { why: "mutation incomplete, $left left. $report" } }
     if score.ran == 0 || score.refused { fail Stop { why: "unfinished: $report" } }
-    report
+    if sample { return report }
+    "finished: $report"
 }
 
 test "operator mutations leave other lines intact" {

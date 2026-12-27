@@ -16,7 +16,7 @@ fn catalog() -> Vec<mcp.Tool> fails { mcp.Error } {
         mcp.Tool.new("record","Run the trusted original and replace the recording",mcp.Schema.parse(schema)?),
         mcp.Tool.new("compare","Rebuild and compare recorded cases",mcp.Schema.parse(schema)?),
         mcp.Tool.new("fuzz","Exercise every typed manifest generator on both sides",mcp.Schema.parse(schema)?),
-        mcp.Tool.new("mutation","Build and exercise bounded mutants against recorded and generated cases",mcp.Schema.parse(schema)?),
+        mcp.Tool.new("mutation","Quick mutation sample only. Use gate for full coverage",mcp.Schema.parse(schema)?),
         mcp.Tool.new("gate","Check coverage, stubs, hashes, compiler and fresh comparison",mcp.Schema.parse(schema)?),
         mcp.Tool.new("bench","Time both commands with startup, after warm-up",mcp.Schema.parse(schema)?),
         mcp.Tool.new("android_build","Build an Android arm64 shared library",mcp.Schema.parse(schema)?),
@@ -45,8 +45,8 @@ fn answer(work: str, src: str, call: mcp.Tool.Call, mut prefix: str) -> str need
     let result = verify(dir,m,hash,call.name,mut suites)?
     if call.name == "gate" || call.name == "mutation" {
         let extra = verify(dir,m,hash,"fuzz",mut suites)?
-        let score = mutate(work,dir,m,suites)?
-        return "finished: $result. Fuzz: $extra. $score"
+        let score = mutate(work,dir,m,suites,call.name == "mutation")?
+        return "$result. Fuzz: $extra. $score"
     }
     result
 }
