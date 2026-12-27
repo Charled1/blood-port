@@ -10,12 +10,24 @@ fn raw(s: str) -> std.bytes.Bytes {
 
 fn digest(s: str) -> str { std.enc.hex_32(std.crypto.sha256(raw(s).view_of())) }
 
-fn invoke(dir: str, argv: Vec<str>, input: str) -> str needs { std.sys.Process } fails { Stop, std.sys.IoError } {
+fn invoke(dir: str, argv: Vec<str>, input: str) -> str needs { std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError } {
     if argv.len() == 0 || argv[0] == "" { fail Stop { why: "missing manifest command" } }
     let cmd = std.sys.command(argv[0])
     for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i]) }
     cmd.cwd = dir.clone()
     cmd.timeout_ns = 60000000000
+    if argv.len() > 1 && argv[1] == "build" {
+        for arg in argv {
+            if arg == "android-arm64" {
+                let .Some(cc) = std.sys.Env.var("PORT_NDK_CC") else { fail Stop { why: "missing PORT_NDK_CC" } }
+                let env: Vec<str> = ["BLOOD_CC=$cc"]
+                for key in ["PATH","SystemRoot","TEMP","TMP","USERPROFILE","LOCALAPPDATA","APPDATA","ANDROID_NDK_HOME","HOMEDRIVE","HOMEPATH"] {
+                    if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+                }
+                cmd.env = .Some(move env)
+            }
+        }
+    }
     if input == "" {
         let out = std.sys.run_bytes(cmd, 262144)?
         if out.timed_out || out.truncated { fail Stop { why: "timeout or compiler output limit" } }

@@ -43,5 +43,6 @@
     "-o",
     "libunit.so"
   ],
-  "tolerance": 0
+  "tolerance": 0,
+  "jni": "JNIEXPORT jdouble JNICALL Java_demo_Port_probe(JNIEnv* e,jobject o,jdouble a,jdouble b){return port_rsi(a,b);} Kotlin: external fun probe(a:Double,b:Double):Double"
 }

@@ -22,7 +22,7 @@ fn catalog() -> Vec<mcp.Tool> fails { mcp.Error } {
     ]
 }
 
-fn answer(work: str, src: str, call: mcp.Tool.Call, mut prefix: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
+fn answer(work: str, src: str, call: mcp.Tool.Call, mut prefix: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
     if call.name == "guide" {
         let _ = call.decode<Empty>()?
         return "Survey, isolate a pure function, new_port, write cases.jsonl and record. Implement the Blood code yourself. Compare, fuzz, bench, gate, then android_build. Kotlin List<Double?> needs explicit warm-up nulls. Preserve average order and Wilder seed. ULong needs a string on the wire. Rust Option maps to explicit null, check overflow and borrowing. JS undefined differs from null, Number is f64, floor before clamping, arrays are objects and UTF-16 length differs from UTF-8 bytes. Tag exceptional floats. Object order is ignored. Keep SQL outside, pass rows as lists of objects. Review all commands first."
@@ -35,14 +35,20 @@ fn answer(work: str, src: str, call: mcp.Tool.Call, mut prefix: str) -> str need
     }
     if call.name == "new_port" { return create(work,src,call.decode<Create>()?)? }
     let unit = call.decode<UnitArg>()?.unit
-    if !id(unit) { fail Stop { why: "invalid unit" } }
+    if !id(unit) || !safe(unit) { fail Stop { why: "invalid unit" } }
     let dir = checked(work,unit)?
     let m = std.json.decode<Manifest>(read("$dir/manifest.json")?)?
     prefix.push("absolute tolerance=${m.tolerance} (0 = bit-exact) | ")
-    verify(dir,m,digest(read(checked(src,m.source)?)?),call.name)?
+    let hash = digest(read(checked(src,m.source)?)?)
+    let result = verify(dir,m,hash,call.name)?
+    if call.name == "gate" && std.sys.Fs.exists("$dir/fuzz.jsonl")? && read("$dir/fuzz.jsonl")? != "" {
+        let extra = verify(dir,m,hash,"fuzz")?
+        return "$result. Fuzz seed 1729: $extra"
+    }
+    result
 }
 
-fn serve(work: str, src: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { mcp.Error, mcp.stdio.Error } {
+fn serve(work: str, src: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { mcp.Error, mcp.stdio.Error } {
     let session = mcp.Session.new(mcp.Session.Config.new("blood-port","0.1.0"),mcp.Catalog.new(tools: catalog()?)?)?
     let runner = mcp.stdio.Runner.new()
     while runner.next(mut session)? is .Some(event) {

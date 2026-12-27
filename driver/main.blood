@@ -1,0 +1,22 @@
+namespace driver;
+
+/// Blood normalizes the requested Android triple to API 28. Keep the argument
+/// boundaries intact and select the API 29 NDK startup objects at link time.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let .Some(ndk) = std.sys.Env.var("ANDROID_NDK_HOME") else { return 2 }
+    let cmd = std.sys.command("$ndk/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe")
+    let i = 0u64
+    while std.sys.Env.arg(i) is .Some(a) {
+        std.sys.arg(mut cmd, std.text.replace(a,"linux-android28","linux-android29"))
+        i += 1
+    }
+    cmd.timeout_ns = 45000000000
+    try {
+        let out = std.sys.run_bytes(cmd,262144)?
+        std.sys.Stdio.write_out(out.stdout)?
+        if out.stderr.len() > 0 { std.sys.Stdio.eprintln(std.sys.decode_utf8_lossy(out.stderr)) }
+        if out.truncated || out.timed_out { return 1 }
+        if out.status is .Code(code) { return code }
+        1
+    } catch { _ => { std.sys.Stdio.eprintln("NDK clang invocation failed"); 1 } }
+}

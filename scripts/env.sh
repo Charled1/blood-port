@@ -6,3 +6,4 @@ lack() { printf '%s\n' "$@" >&2; exit 1; }
 blood --version | grep -q '^blood 0\.0\.24 ' || lack 'Expected Blood 0.0.24'
 export PATH="$(cygpath -u "${JAVA_HOME:-$HOME/Android/jdk}")/bin:$PATH"
 . scripts/windows-link.sh
+export PORT_NDK_CC="$(cygpath -m "$PWD/build/ndk.exe")"

@@ -4,7 +4,7 @@ namespace port;
 struct Manifest {
     source: str, sha256: str, functions: Vec<str>, types: str,
     original: Vec<str>, build: Vec<str>, run: Vec<str>, version: Vec<str>, android: Vec<str>,
-    tolerance: f64 = 0.0
+    tolerance: f64 = 0.0, jni: str = "See unit.h for exported C signatures"
 }
 
 @derive(std.Json)
@@ -14,7 +14,7 @@ struct Recording { sha256: str, inputs: str, answers: str, original: Vec<str> }
 struct Create { unit: str, source: str, functions: Vec<str>, types: str }
 
 fn create(work: str, src: str, a: Create) -> str needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
-    if !id(a.unit) || a.functions.len() == 0 { fail Stop { why: "expected unit, functions" } }
+    if !id(a.unit) || !safe(a.unit) || a.functions.len() == 0 { fail Stop { why: "expected unit, functions" } }
     let dir = "$work/${a.unit}"
     let code = "namespace unit;\n"
     for name in a.functions {
@@ -52,7 +52,7 @@ fn fuzz(templates: str) -> str fails { Stop } {
     s
 }
 
-fn timing(dir: str, argv: Vec<str>, input: str) -> str needs { std.sys.Process, std.sys.Clock } fails { Stop, std.sys.IoError } {
+fn timing(dir: str, argv: Vec<str>, input: str) -> str needs { std.sys.Env, std.sys.Process, std.sys.Clock } fails { Stop, std.sys.IoError } {
     let _ = invoke(dir,argv,input)?
     let times: Vec<u64> = Vec.new()
     for _ in 0..5 {
@@ -64,18 +64,33 @@ fn timing(dir: str, argv: Vec<str>, input: str) -> str needs { std.sys.Process, 
     "median ${times[2]} us [${times[0]}, ${times[4]}]"
 }
 
-fn verify(dir: str, m: Manifest, hash: str, op: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
+fn verify(dir: str, m: Manifest, hash: str, op: str) -> str needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
     let why = ""
     if m.tolerance < 0.0 || !m.tolerance.is_finite() { fail Stop { why: "invalid tolerance" } }
     if m.functions.len() == 0 { fail Stop { why: "empty function list" } }
     if hash != m.sha256 { why.push(" source hash changed;") }
+    if std.json.encode(m.version) != r#"["blood","--version"]"# ||
+        std.json.encode(m.build) != r#"["blood","build","unit.main","-o","unit.exe"]"# ||
+        std.json.encode(m.run) != r#"["./unit.exe"]"# ||
+        std.json.encode(m.android) != r#"["blood","build","unit","--target","android-arm64","--emit","cdylib","--emit-header","unit.h","-o","libunit.so"]"# {
+        fail Stop { why: "unexpected compiler or port command" }
+    }
+    for file in std.sys.Fs.list(dir)? {
+        if file.kind is .Symlink { fail Stop { why: "link in unit refused" } }
+    }
     let version = invoke(dir,m.version,"")?
     if !std.text.starts_with(version,"blood 0.0.24 ") { why.push(" compiler version differs;") }
     if op == "android_build" {
         if why != "" { fail Stop { why } }
         let _ = invoke(dir,m.android,"")?
         let size = std.sys.Fs.stat("$dir/libunit.so")?.len
-        return "android-arm64 libunit.so $size bytes, not run on a device. See unit.h. JNI example: JNIEXPORT jint JNICALL Java_demo_Port_probe(JNIEnv* env,jobject self,jint x){return port_probe(x);} Kotlin: package demo / object Port { external fun probe(x:Int):Int }"
+        let lib = std.sys.Fs.read("$dir/libunit.so")?
+        if lib.len() < 128 || lib[0] != 127 || lib[4] != 2 || lib[18] != 183 { fail Stop { why: "expected arm64 ELF" } }
+        let api = for i in 12..(lib.len()-12) {
+            if lib[i] == 65 && lib[i+1] == 110 && lib[i+2] == 100 && lib[i+3] == 114 && lib[i+4] == 111 && lib[i+5] == 105 && lib[i+6] == 100 && lib[i+7] == 0 && lib[i+8] == 29 && lib[i+9] == 0 && lib[i-12] == 8 { break true }
+        } else { false }
+        if !api { fail Stop { why: "missing Android API 29 note" } }
+        return "android-arm64 API 29 libunit.so $size bytes, not run on a device. See unit.h. ${m.jni}"
     }
     let generated = op == "fuzz"
     let input = if generated { fuzz(read("$dir/fuzz.jsonl")?)? } else { read("$dir/cases.jsonl")? }
