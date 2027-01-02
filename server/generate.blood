@@ -44,6 +44,74 @@ fn edges(v: std.json.Value, a: f64, b: f64, step: f64) -> Vec<f64> {
     out
 }
 
+/// What a text is built from, when the manifest names no parts: letters, signs, spaces, quotes and wide characters.
+fn parts_of(v: std.json.Value) -> Vec<str> {
+    let given = get(v,"parts")
+    if given is .Null { return ["a","b","Z","7"," "," ","\n","\t","\r\n","\"","'","\\",",",".","-","/","İ","ı","ş","😊","e\u{301}"] }
+    let out: Vec<str> = Vec.new()
+    for i in 0..given.len() { if given.at_view(i) is .Some(x) && x.as_str() is .Some(s) { out.push(s) } }
+    out
+}
+
+/// The least and most parts in one text.
+fn text_size(v: std.json.Value) -> (u64,u64) { (get(v,"minLength").as_u64().unwrap_or(0),get(v,"maxLength").as_u64().unwrap_or(24)) }
+
+/// Letters, digits and spaces. Everything else is a sign that the code may treat in its own way.
+fn plain(part: str) -> bool {
+    for c in part.chars() { if !std.text.is_alphanumeric(c) && !std.text.is_whitespace(c) { return false } }
+    true
+}
+
+/// A slip tends to show when a few signs meet with ordinary text between them. Drawing from all signs at once
+/// rarely leaves that room, so three texts in four use ordinary parts and at most three of the signs.
+fn compose(v: std.json.Value, mut r: Stream) -> str {
+    let parts = parts_of(v)
+    let (lo,hi) = text_size(v)
+    let turn = next(mut r)%8
+    let n = if turn == 0 { lo } else if turn == 1 && lo < hi { lo+1 } else { lo + next(mut r)%(hi-lo+1) }
+    let common: Vec<str> = Vec.new()
+    let signs: Vec<str> = Vec.new()
+    for x in parts { if plain(x) { common.push(x.clone()) } else { signs.push(x.clone()) } }
+    let few: Vec<str> = Vec.new()
+    if signs.len() > 0 { for _ in 0..1+next(mut r)%3 { few.push(signs[next(mut r)%signs.len()].clone()) } }
+    let focused = next(mut r)%4 != 0 && common.len() > 0 && few.len() > 0
+    let out = ""
+    for _ in 0..n {
+        if !focused { out.push(parts[next(mut r)%parts.len()]) }
+        else if next(mut r)%2 == 0 { out.push(common[next(mut r)%common.len()]) }
+        else { out.push(few[next(mut r)%few.len()]) }
+    }
+    out
+}
+
+/// Whether a text is drawn anywhere below these settings.
+fn has_text(v: std.json.Value) -> bool {
+    if label(v,"type") == "string" { return true }
+    if get(v,"item").is_object() && has_text(get(v,"item")) { return true }
+    fields_have_text(get(v,"fields"))
+}
+
+fn fields_have_text(v: std.json.Value) -> bool {
+    if v is .Object { keys, values } { for i in 0..keys.len() { if has_text(values[i]) { return true } } }
+    false
+}
+
+/// How many texts a string setting can make, counted up to 30.
+fn texts(v: std.json.Value) -> u64 {
+    let parts: Set<str> = Set.new()
+    for p in parts_of(v) { if p != "" { let _ = parts.insert(p.clone()) } }
+    let (lo,hi) = text_size(v)
+    let total = 0u64
+    let each = 1u64
+    for n in 0..hi+1 {
+        if n >= lo { total += each }
+        each *= parts.len()
+        if each == 0 || total >= 30 { break }
+        if each > 30 { each = 30 }
+    }
+    if total > 30 { 30 } else { total }
+}
+
 fn count(v: std.json.Value, mut r: Stream) -> u64 fails { Stop } {
     let lo = get(v,"minLength").as_u64().unwrap_or(0)
     let hi = get(v,"maxLength").as_u64().unwrap_or(64)
@@ -85,10 +153,7 @@ fn generate(v: std.json.Value, prev: std.json.Value, mut r: Stream, depth: u64) 
     r.budget -= 1
     let kind = label(v,"type")
     if kind == "bool" { return .Bool(next(mut r)%2 == 1) }
-    if kind == "string" {
-        let options = ["","İstanbul","ışık","😊","a\nb","İş😀","é"]
-        return .Str(options[next(mut r)%options.len()].clone())
-    }
+    if kind == "string" { return .Str(compose(v,mut r)) }
     if kind == "choice" {
         let choices = get(v,"values")
         if choices.len() == 0 { fail Stop { why: "empty choice" } }
@@ -152,12 +217,24 @@ fn vet(v: std.json.Value, place: str) fails { Stop } {
     let .Object { keys, values } = v else { fail Stop { why: "generator $place must be an object" } }
     for i in 0..keys.len() {
         let k = keys[i]
-        let known = for name in ["type","min","max","log","minLength","maxLength","thresholds","like","item","fields","values"] { if name == k { break true } } else { false }
+        let known = for name in ["type","min","max","log","minLength","maxLength","thresholds","like","item","fields","values","parts"] { if name == k { break true } } else { false }
         if !known { fail Stop { why: "unknown generator setting $k in $place" } }
         let whole = label(v,"type") == "int"
         if (k == "min" || k == "max") && (whole && values[i].as_i64() is .None || values[i].as_f64() is .None) { fail Stop { why: "generator $place needs ${if whole { "a whole number" } else { "a number" }} for $k" } }
+        if k == "parts" {
+            if label(v,"type") != "string" { fail Stop { why: "parts in $place belongs to a string" } }
+            let sound = values[i].is_array() && values[i].len() > 0
+            for j in 0..values[i].len() { if values[i].at_view(j) is .Some(x) && x.as_str() is .None { sound = false } }
+            if !sound { fail Stop { why: "generator $place needs parts as a list of texts" } }
+        }
         if k == "item" { vet(values[i],"$place.item")? }
         if k == "fields" { vet_fields(values[i],place)? }
+    }
+    if label(v,"type") == "string" {
+        let (lo,hi) = text_size(v)
+        if hi < lo || hi > 1024 { fail Stop { why: "generator $place needs 0 <= minLength <= maxLength <= 1024 parts" } }
+        let n = texts(v)
+        if n < 30 { fail Stop { why: "generator $place can make only $n different texts. Give it more parts or a longer maxLength, or use choice for a fixed set" } }
     }
 }
 
@@ -206,7 +283,9 @@ fn fuzz(m: Manifest, mut report: str) -> str fails { Stop } {
             let fixed: Vec<str> = Vec.new()
             frozen_fields(g.fields,name,mut fixed)
             let seen: Set<str> = Set.new()
-            for i in 0..m.samples {
+            // Texts have far more ways to differ than numbers, and a case costs little next to a build.
+            let samples = if fields_have_text(g.fields) { 3000 } else { m.samples }
+            for i in 0..samples {
                 r.index = i
                 r.budget = 20000
                 let row = fields(g.fields,name,mut r,0)?
@@ -217,8 +296,8 @@ fn fuzz(m: Manifest, mut report: str) -> str fails { Stop } {
                 if input.len() > 67108864 { fail Stop { why: "generated input exceeds 64 MiB" } }
             }
             // A function of two flags has four inputs, and that is fine. Few inputs because a setting stands still is not.
-            if seen.len() < 30 && fixed.len() > 0 { fail Stop { why: "the ${m.samples} cases for $name hold only ${seen.len()} different inputs, because ${fixed[0]} always has the same value. Widen it" } }
-            report.push(" $name=${m.samples}")
+            if seen.len() < 30 && fixed.len() > 0 { fail Stop { why: "the $samples cases for $name hold only ${seen.len()} different inputs, because ${fixed[0]} always has the same value. Widen it" } }
+            report.push(" $name=$samples")
             if seen.len() < 30 { report.push(" (${seen.len()} different)") }
             if fixed.len() > 0 { report.push(" (never varied: ${std.text.join(fixed,", ")})") }
         }
@@ -261,6 +340,36 @@ test "a misspelt generator setting is refused" {
     let good = std.json.Value.parse(r#"{"n":{"type":"list","maxLength":3,"item":{"type":"int","max":9}}}"#)?
     vet_fields(good,"f")?
     for (text,want) in [(r#"{"n":{"type":"int","Max":9}}"#,"unknown generator setting Max in f.n"),(r#"{"n":{"type":"int","max":9.5}}"#,"generator f.n needs a whole number for max")] {
+        let said = try { vet_fields(std.json.Value.parse(text)?,"f")?; "" } catch { Stop { why } => why, std.json.Bad { .. } => "bad" }
+        assert said == want
+    }
+}
+
+test "texts are built from the given parts and vary" {
+    let spec = std.json.Value.parse(r#"{"t":{"type":"string","parts":["x",";","\n"],"maxLength":8},"u":{"type":"string"}}"#)?
+    vet_fields(spec,"f")?
+    let r = Stream { state: 1729, index: 0, budget: 20000 }
+    let given: Set<str> = Set.new()
+    let plain: Set<str> = Set.new()
+    for _ in 0..300 {
+        let row = fields(spec,"f",mut r,0)?
+        let t = label(row,"t")
+        assert t.len <= 8
+        for i in 0..t.len { assert t.byte(i) == 'x' || t.byte(i) == ';' || t.byte(i) == '\n' }
+        let _ = given.insert(move t)
+        let _ = plain.insert(label(row,"u"))
+    }
+    assert given.len() > 150 && plain.len() > 200
+}
+
+test "a string that can make few texts is refused" {
+    for (text,want) in [
+        (r#"{"t":{"type":"string","parts":["x"]}}"#,"generator f.t can make only 25 different texts. Give it more parts or a longer maxLength, or use choice for a fixed set"),
+        (r#"{"t":{"type":"string","parts":["x","x",""],"maxLength":3}}"#,"generator f.t can make only 4 different texts. Give it more parts or a longer maxLength, or use choice for a fixed set"),
+        (r#"{"t":{"type":"string","parts":["x",1]}}"#,"generator f.t needs parts as a list of texts"),
+        (r#"{"t":{"type":"int","parts":["x"]}}"#,"parts in f.t belongs to a string"),
+        (r#"{"t":{"type":"list","item":{"type":"string","minLength":5,"maxLength":2}}}"#,"generator f.t.item needs 0 <= minLength <= maxLength <= 1024 parts")
+    ] {
         let said = try { vet_fields(std.json.Value.parse(text)?,"f")?; "" } catch { Stop { why } => why, std.json.Bad { .. } => "bad" }
         assert said == want
     }
