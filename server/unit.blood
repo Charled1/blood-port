@@ -11,7 +11,7 @@ struct Manifest {
 }
 
 @derive(std.Json)
-struct Recording { sha256: str, inputs: str, answers: str, original: Vec<str> }
+struct Recording { sha256: str, inputs: str, answers: str, original: Vec<str>, program: str = "" }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 struct Create { unit: str, source: str, functions: Vec<str>, types: str }
@@ -81,7 +81,56 @@ fn compile(dir: str, m: Manifest) needs { std.sys.Process, std.sys.Env } fails {
     fail Stop { why }
 }
 
-fn verify(dir: str, m: Manifest, hash: str, op: str, mut suites: Vec<Suite>) -> str needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
+struct Part { name: str, hash: str }
+
+fn hash_file(p: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.stat(p)?
+        if !(st.kind is .File) || st.len > 67108864 { return .None }
+        .Some(std.enc.hex_32(std.crypto.sha256(std.sys.Fs.read(p)?)))
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// The files the original consists of, as far as the manifest shows: files named in its command, then runner_files.
+fn program(work: str, dir: str, m: Manifest) -> Vec<Part> needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    let parts: Vec<Part> = Vec.new()
+    for arg in m.original {
+        let whole = std.text.starts_with(arg,"/") || arg.len() > 1 && arg.byte(1) == ':'
+        let path = if whole { arg.clone() } else { "$dir/$arg" }
+        parts.push(Part { name: arg.clone(), hash: hash_file(path) ?? "" })
+    }
+    for name in m.runner_files {
+        if !std.sys.Fs.exists("$work/$name")? { fail Stop { why: "runner file $name is missing" } }
+        let .Some(hash) = hash_file(checked(work,name)?) else { fail Stop { why: "invalid runner file $name" } }
+        parts.push(Part { name: name.clone(), hash })
+    }
+    parts
+}
+
+fn sum_up(parts: Vec<Part>) -> str {
+    let all = ""
+    for p in parts { all.push("${p.name}=${p.hash}\n") }
+    digest(all)
+}
+
+fn script(source: str) -> bool {
+    for end in [".js",".mjs",".cjs"] { if std.text.ends_with(source,end) { return true } }
+    false
+}
+
+/// What is still open about whether the original runs the source file. Fails where a script plainly does not.
+fn origin(m: Manifest, hash: str, parts: Vec<Part>) -> str fails { Stop } {
+    if script(m.source) {
+        // node, runner, source: the form the Node runner takes.
+        if m.original.len() > 2 && parts[2].hash == hash { return "" }
+        for p in parts { if p.hash == hash { return "\nNot shown that the original uses ${p.name}. Check its runner by hand" } }
+        let ran = if m.original.len() > 2 { ", not ${m.original[2]}" } else { "" }
+        fail Stop { why: "unfinished: the original does not run ${m.source}. Name that file or an exact copy after the runner in original$ran" }
+    }
+    "\nNot shown that the original was built from ${m.source}. Check that by hand"
+}
+
+fn verify(work: str, dir: str, m: Manifest, hash: str, op: str, mut suites: Vec<Suite>) -> str needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
     let why = ""
     if m.tolerance < 0.0 || !m.tolerance.is_finite() { fail Stop { why: "invalid tolerance" } }
     if m.functions.len() == 0 { fail Stop { why: "empty function list" } }
@@ -143,6 +192,10 @@ fn verify(dir: str, m: Manifest, hash: str, op: str, mut suites: Vec<Suite>) -> 
     let path = "$dir/recording.json"
     if !generated && op != "record" && !std.sys.Fs.exists(path)? { why.push(" no recording;") }
     if why != "" { fail Stop { why: "unfinished:$why" } }
+    if m.original.len() == 0 { fail Stop { why: "missing manifest command" } }
+    let parts = program(work,dir,m)?
+    let _ = origin(m,hash,parts)?
+    let made = sum_up(parts)
     let reference_start = std.sys.Clock.now()
     let expected = if generated || op == "record" {
         batch(dir,m.original,input)?
@@ -152,6 +205,7 @@ fn verify(dir: str, m: Manifest, hash: str, op: str, mut suites: Vec<Suite>) -> 
         if rec.sha256 != hash || rec.inputs != digest(input) || std.json.encode(rec.original) != std.json.encode(m.original) {
             fail Stop { why: "unfinished: recording source, inputs or command changed" }
         }
+        if rec.program != made { fail Stop { why: "unfinished: the program of the original changed, or an earlier version made the recording. Run record again" } }
         rec.answers.clone()
     }
     let reference_ms = (std.sys.Clock.now()-reference_start)/1000000
@@ -165,7 +219,7 @@ fn verify(dir: str, m: Manifest, hash: str, op: str, mut suites: Vec<Suite>) -> 
     }
     if op == "record" {
         if broken == cases.len() { fail Stop { why: "the original fails on every case. ${complaint(dir,m.original,cases[0])}" } }
-        let rec = Recording { sha256: hash.clone(), inputs: digest(input), answers: expected.clone(), original: m.original.clone() }
+        let rec = Recording { sha256: hash.clone(), inputs: digest(input), answers: expected.clone(), original: m.original.clone(), program: made }
         let data = std.json.encode(rec)
         if data.len() > 67108864 { fail Stop { why: "recording too large" } }
         save(path,data)?

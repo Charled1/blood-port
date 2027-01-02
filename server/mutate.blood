@@ -420,13 +420,7 @@ fn inputs(work: str, dir: str, m: Manifest, suites: Vec<Suite>) -> str needs { s
             fingerprint.push("$n=${digest(read("$dir/$n")?)}")
         }
     }
-    for name in m.runner_files {
-        let file = checked(work,name)?
-        let st = std.sys.Fs.lstat(file)?
-        if !(st.kind is .File) || st.len > 67108864 { fail Stop { why: "invalid runner file $name" } }
-        let h = std.enc.hex_32(std.crypto.sha256(std.sys.Fs.read(file)?))
-        fingerprint.push("$name=$h")
-    }
+    fingerprint.push(sum_up(program(work,dir,m)?))
     digest(fingerprint)
 }
 

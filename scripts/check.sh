@@ -78,6 +78,8 @@ expect 7 invalid error
 expect 8 invalid error
 expect 9 unsafe error
 (cd "$tmp/draft"; blood check; blood lint)
+# The manifests list these runner files, and every command on them checks that they are there.
+cp -r examples/local "$tmp/"
 # Refuse to reuse a recording after edits to the pinned source or input.
 mkdir "$tmp/stale" "$tmp/missing" "$tmp/edited"
 for d in stale missing edited; do cp examples/hash/{*.blood,*.json,*.jsonl} "$tmp/$d/"; done
@@ -130,7 +132,6 @@ while IFS=$'\t' read -r fault unit_name tool before after; do
         "examples/$unit_name/unit.blood" > "$tmp/$fault/unit.blood"
     method[$fault]=$tool
 done < scripts/faults.tsv
-cp -r examples/local "$tmp/"
 # Exercise server-side splitting on a 5.4 MB request using real JVM answers.
 mkdir "$tmp/large"
 cp examples/hash/manifest.json "$tmp/large/"
