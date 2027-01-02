@@ -65,7 +65,7 @@ The server needs `BLOOD_HOME` and `ANDROID_HOME` in its environment. The source 
 
 | Tool | What it does |
 |---|---|
-| `survey` | Lists Kotlin, Rust and JavaScript files and what may make them hard to move. A text search, not a parser |
+| `survey` | Lists Kotlin, Rust and JavaScript files, their functions and what may make them hard to move. A text search, not a parser |
 | `new_port` | Makes a folder for one unit, with stubs |
 | `record` | Runs the original and keeps its answers |
 | `compare` | Builds the port and shows where it differs |

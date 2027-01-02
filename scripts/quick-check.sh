@@ -119,6 +119,12 @@ excuse 'this is a claim that only a person can judge'
 ask gate "$(unit excuse)"
 expect 1 'accepted on your word' ok
 expect 1 'only a person can judge' ok
+sed -i 's/^fn prepare/struct Unused { n: i64 }\n\nfn prepare/' "$work/excuse/unit.blood" # lines above the function
+ask gate "$(unit excuse)"
+expect 1 'accepted on your word' ok
+sed -i 's/^    let sum = price \* count$/    let sum = count * price/' "$work/excuse/unit.blood" # the function itself
+ask gate "$(unit excuse)"
+expect 1 unfinished error
 cat > "$source_root/bag.mjs" <<'JS'
 export const bag = x => new Map([['a', new Set([x])]])
 export const pattern = () => /x/
@@ -173,11 +179,17 @@ port other 's/{ 1295 }/{ 1299 }/' 1,6p; changed other
 port gone '' 1,6p; sed -i 's/node\.mjs/gone.mjs/' "$work/gone/manifest.json"
 port typo '' 1,6p; sed -i 's/"tolerance"/"tolerence"/' "$work/typo/manifest.json"
 port text '' 1,1p; echo '{"function":oops}' >> "$work/text/cases.jsonl"
-ask record "$(unit other)" compare "$(unit other)" record "$(unit gone)" record "$(unit typo)" record "$(unit text)"
+port broken 's/let sum = price \* count/let sum = price * cuont/; s/{ std.json.encode(a) }/{ std.json.encod(a) }/' 1,1p; changed broken
+ask record "$(unit other)" compare "$(unit other)" record "$(unit gone)" record "$(unit typo)" record "$(unit text)" \
+    record "$(unit broken)" compare "$(unit broken)" survey '{"path":"."}' survey '{"path":"shipping.mjs"}'
 expect 2 'expected 1295 actual 1299' error
 expect 3 'Cannot find module' error
 expect 4 tolerence error
 expect 5 'cases.jsonl line 2' error
+expect 7 cuont error
+expect 7 encod error
+expect 8 'shipping.mjs 1K: shipping' ok
+expect 9 'shipping:' ok
 
 if [ -n "${PORT_NDK_CC:-}" ]; then
     echo '== Android library'

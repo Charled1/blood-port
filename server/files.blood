@@ -41,53 +41,99 @@ fn save(p: str, s: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.write_atomic(p, raw(s).view_of())?
 }
 
-fn inspect(s: str) -> str {
-    let flags = ""
-    if std.text.contains(s,"android.") || std.text.contains(s,"compose.") { flags.push(" isolate platform UI;") }
-    if std.text.contains(s,"require(") || std.text.contains(s,"module.exports") { flags.push(" CommonJS;") }
-    if std.text.contains(s,"import ") || std.text.contains(s,"export ") { flags.push(" imports/exports;") }
-    if std.text.contains(s,"=>") { flags.push(" possible closure;") }
-    if std.text.contains(s,".length") || std.text.contains(s,"charAt(") { flags.push(" check UTF-16 indexing;") }
-    if std.text.contains(s,"/g") || std.text.contains(s,"RegExp") || std.text.contains(s,"= /") { flags.push(" regex;") }
-    if std.text.contains(s,"Double") || std.text.contains(s,"f64") || std.text.contains(s,"Math.") { flags.push(" check rounding;") }
-    if std.text.contains(s,"Object.") || std.text.contains(s,"...") || std.text.contains(s,"JSON.") { flags.push(" dynamic object shape;") }
-    if std.text.contains(s,"async ") || std.text.contains(s,"await ") || std.text.contains(s,"suspend ") { flags.push(" async boundary;") }
-    if flags == "" { flags.push(" review for pure logic;") }
-    flags.push(" tokens:")
-    for token in ["android.","compose.","suspend ","coroutines","java.io","std::fs","std::io","std::net","kotlinx.","tokio","File(","http","socket","reflect","Double","f64","String","Unicode","import ","export ","require(","module.exports","node:","async ","await ","=>","Object.","...","RegExp","/g","Number","Math.","JSON.",".length","charAt","[", "fetch("] {
-        if std.text.contains(s,token) { flags.push(" $token") }
+/// What can make a file hard to move, one word each. What nearly every file has says nothing, so it is left out.
+fn marks(s: str) -> str {
+    let out = ""
+    for row in [
+        "ui|android.|compose.",
+        "async|async |await |suspend |coroutines|tokio",
+        "files|java.io|File(|std::fs|std::io|node:fs",
+        "network|http://|https://|socket|std::net|fetch(",
+        "reflection|kotlin.reflect|java.lang.reflect|Reflect.",
+        "regex|RegExp|Regex|/g|.test(|= /",
+        "utf16|.length|charAt|charCodeAt",
+        "rounding|Double|f64|Math.",
+        "commonjs|require(|module.exports"
+    ] {
+        let signs = std.text.split(row,"|")
+        let found = for i in 1..signs.len() { if std.text.contains(s,signs[i]) { break true } } else { false }
+        if found { out.push(" ${signs[0]}") }
     }
-    flags.push(" | functions")
+    out
+}
+
+struct Function { name: str, line: u64, open: bool }
+
+/// Function names by a text search. `open` is true when other files can call it.
+fn functions(s: str) -> Vec<Function> {
+    let out: Vec<Function> = Vec.new()
+    let n = 0u64
     for line in std.text.lines(s) {
-        for prefix in ["fun ", "fn ", "function ", "const ","let ","var "] {
+        n += 1
+        let t = std.text.trim(line)
+        if std.text.starts_with(t,"//") || std.text.starts_with(t,"*") || std.text.starts_with(t,"/*") { continue }
+        for prefix in ["fun ","fn ","function ","const ","let ","var "] {
             let parts = std.text.split(line,prefix)
             if parts.len() < 2 || (prefix == "const " || prefix == "let " || prefix == "var ") && !std.text.contains(line,"=>") { continue }
             let name = std.text.split(std.text.split(std.text.split(std.text.split(parts[1],"(")[0]," ")[0],"=")[0],"<")[0]
-            if id(name) { flags.push(" $name") }
+            if !id(name) { continue }
+            let kotlin = prefix == "fun " && !std.text.starts_with(t,"private ") && !std.text.starts_with(t,"internal ")
+            out.push(Function { name: name.clone(), line: n, open: kotlin || std.text.starts_with(t,"export ") || std.text.starts_with(t,"pub ") })
+            break
         }
     }
-    flags
+    out
 }
 
-fn walk(p: str, depth: u64, mut report: str) needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+/// One line for a file: its size, its marks and the functions that others can call.
+fn summary(name: str, s: str) -> str {
+    let all = functions(s)
+    let shown: Vec<str> = Vec.new()
+    for f in all { if f.open && !shown.contains(f.name) { shown.push(f.name.clone()) } }
+    let hidden = all.len()-shown.len()
+    let more = if shown.len() > 12 { " and ${shown.len()-12} more" } else { "" }
+    if shown.len() > 12 { shown.truncate(12) }
+    let names = if shown.len() == 0 { " none open" } else { " ${std.text.join(shown," ")}$more" }
+    "$name ${(s.len()+1023)/1024}K${marks(s)}:$names${if hidden > 0 { ", $hidden inside" } else { "" }}"
+}
+
+fn walk(root: str, p: str, depth: u64, mut report: str) needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
     if depth > 24 || report.len() > 200000 { fail Stop { why: "survey a smaller folder" } }
     for entry in std.sys.Fs.list(p)? {
         let n = entry.name
         if !safe(n) || entry.hidden || n == "build" || n == "target" || n == "node_modules" { continue }
         let file = "$p/$n"
-        if entry.kind is .Dir { walk(file, depth + 1, mut report)? }
+        if entry.kind is .Dir { walk(root,file,depth + 1,mut report)? }
         if !(entry.kind is .File) { continue }
         for ext in [".kt",".rs",".js",".cjs",".mjs",".ts"] {
-            if std.text.ends_with(n,ext) {
-                let s = read(file)?
-                report.push("\n$file ${s.len()} bytes${inspect(s)}")
-            }
+            if std.text.ends_with(n,ext) { report.push("\n${summary(file[root.len()+1..file.len()].clone(),read(file)?)}") }
         }
     }
+}
+
+fn survey(src: str, path: str) -> str needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    let p = checked(src,path)?
+    if std.sys.Fs.lstat(p)?.kind is .File {
+        let s = read(p)?
+        let out = "Text search, not a parser. $path ${(s.len()+1023)/1024}K${marks(s)}. Functions with their lines:"
+        for f in functions(s) { out.push(" ${f.name}:${f.line}") }
+        return out
+    }
+    let out = "Text search, not a parser. Each file has its size, what may make it hard to move, and the functions others can call. Survey one file to see all of its functions with their lines. Move pure functions first."
+    walk(p,p,0,mut out)?
+    out
 }
 
 test "reject traversal and alternate streams" {
     for s in ["..","a/b","a\\b","C:","nul.txt",".. "] { assert !safe(s) }
     assert safe("compose")
-    assert std.text.contains(inspect("export async function launch() {}"), "launch")
+}
+
+test "a file is summed up in one line" {
+    let s = "export async function launch(a) {}\nconst hide = x => x.length\n// function old() {}\nexport const pick = y => y"
+    assert summary("a.js",s) == "a.js 1K async utf16: launch pick, 1 inside"
+    assert summary("b.rs","fn one() {}\npub fn two() {}") == "b.rs 1K: two, 1 inside"
+    assert summary("c.kt","private fun a() = 1\nfun b(x: Double) = x") == "c.kt 1K rounding: b, 1 inside"
+    let all = functions(s)
+    assert all.len() == 3 && all[1].name == "hide" && all[1].line == 2
 }

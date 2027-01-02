@@ -72,6 +72,15 @@ fn timing(dir: str, argv: Vec<str>, input: str) -> str needs { std.sys.Env, std.
     "median ${times[2]} us [${times[0]}, ${times[4]}]"
 }
 
+/// Builds the port. A build stops at its first error, so a failed one is followed by a check that lists them all.
+fn compile(dir: str, m: Manifest) needs { std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError } {
+    let why = try { let _ = invoke(dir,m.build,"")?; "" } catch { Stop { why } => why, _ => ? }
+    if why == "" { return }
+    let check: Vec<str> = ["blood","check","--all-errors"]
+    let _ = invoke(dir,check,"") catch { Stop { why } => fail Stop { why }, _ => ? }
+    fail Stop { why }
+}
+
 fn verify(dir: str, m: Manifest, hash: str, op: str, mut suites: Vec<Suite>) -> str needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
     let why = ""
     if m.tolerance < 0.0 || !m.tolerance.is_finite() { fail Stop { why: "invalid tolerance" } }
@@ -173,7 +182,7 @@ fn verify(dir: str, m: Manifest, hash: str, op: str, mut suites: Vec<Suite>) -> 
             }
         }
     }
-    if suites.len() == 0 { let _ = invoke(dir,m.build,"")? }
+    if suites.len() == 0 { compile(dir,m)? }
     let port_start = std.sys.Clock.now()
     let actual = std.text.lines(batch(dir,m.run,input)?)
     let port_ms = (std.sys.Clock.now()-port_start)/1000000

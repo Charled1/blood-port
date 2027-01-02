@@ -247,15 +247,15 @@
   "mutation_seconds": 600,
   "equivalent": [
     {
-      "id": "34c90318404363f077f6d658746cb0f2c2cde82de8411ec36bb8e2350c0c7371",
+      "id": "740bd3d0b5c878e9",
       "reason": "same behaviour because equal finite operands give the same magnitude. A signed-zero tie can only contribute zero to the nonnegative gain, loss or true-range accumulators, which start at positive zero."
     },
     {
-      "id": "9f9b1d10fa21adce4be884f426a2af5a7bd70a947831689674cb81386ec1c923",
+      "id": "5b0cd0480e31fc65",
       "reason": "same behaviour because moving a zero change from the loss branch to the gain branch adds zero to an accumulator initialized to positive zero."
     },
     {
-      "id": "9586370f840ce4f4e2a1fa2c60c5fecf5221f0edb4aa720ec68bd093b6b6e052",
+      "id": "ecd63ca830035c65",
       "reason": "same behaviour because at equality n minus period is zero, exactly the start index selected by the other branch."
     }
   ]
