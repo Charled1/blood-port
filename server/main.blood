@@ -23,7 +23,7 @@ fn catalog() -> Vec<mcp.Tool> fails { mcp.Error } {
     ]
 }
 
-fn answer(work: str, src: str, call: mcp.Tool.Call, mut prefix: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
+fn answer(work: str, src: str, call: mcp.Tool.Call, mut prefix: str) -> str needs { std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
     if call.name == "guide" {
         let _ = call.decode<Empty>()?
         return "Survey, isolate a pure function, new_port, write cases.jsonl and record. Implement the Blood code yourself. Define a typed generator per function. Give a string the parts your code looks for, such as quotes or separators. Compare, fuzz, mutation, bench, gate, then android_build. Kotlin List<Double?> needs explicit warm-up nulls. Preserve average order and Wilder seed. ULong needs a string on the wire. Rust Option maps to explicit null, check overflow and borrowing. JS undefined differs from null, Number is f64, floor before clamping, arrays are objects and UTF-16 length differs from UTF-8 bytes. Tag exceptional floats. Object order is ignored. Keep SQL outside, pass rows as lists of objects. Review all commands first."
@@ -55,7 +55,7 @@ fn answer(work: str, src: str, call: mcp.Tool.Call, mut prefix: str) -> str need
     result
 }
 
-fn serve(work: str, src: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { mcp.Error, mcp.stdio.Error } {
+fn serve(work: str, src: str) needs { std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { mcp.Error, mcp.stdio.Error } {
     let session = mcp.Session.new(mcp.Session.Config.new("blood-port","0.1.0"),mcp.Catalog.new(tools: catalog()?)?)?
     let runner = mcp.stdio.Runner.new()
     while runner.next(mut session)? is .Some(event) {
@@ -87,7 +87,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Cl
         let x = std.text.lower("$w/")
         let y = std.text.lower("$s/")
         if std.text.starts_with(x,y) || std.text.starts_with(y,x) { return 2 }
-        serve(w,s)?
+        provide { std.tasks.PoolTasks } { serve(w,s)? }
         0
     } catch { _ => { std.sys.Stdio.eprintln("cannot start or continue MCP session"); 1 } }
 }
