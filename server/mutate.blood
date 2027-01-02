@@ -298,6 +298,34 @@ fn changed(e: Edit) -> str {
     "unit.blood:${e.line+1} ${std.text.trim(e.before)} -> ${std.text.trim(e.after)}"
 }
 
+/// For each line, a name for its place that does not depend on the lines above its function: the text of the
+/// whole function and the position in it. An explanation holds while the function it is about stays as it is.
+fn places(lines: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i = 0u64
+    while i < lines.len() {
+        let end = i + 1
+        while end < lines.len() && (lines[end] == "" || lines[end].byte(0) == 32 || lines[end].byte(0) == 125) { end += 1 }
+        let body = ""
+        for k in i..end {
+            let s = std.text.trim(lines[k])
+            if s != "" && !std.text.starts_with(s,"//") { body.push("$s\n") }
+        }
+        let name = digest(body)
+        let at = 0u64
+        for k in i..end {
+            out.push("$name $at")
+            let s = std.text.trim(lines[k])
+            if s != "" && !std.text.starts_with(s,"//") { at += 1 }
+        }
+        i = end
+    }
+    out
+}
+
+/// What an explanation refers to.
+fn claim(place: str, e: Edit) -> str { digest("$place ${std.text.trim(e.before)} -> ${std.text.trim(e.after)}") }
+
 /// Only the part of a line that an edit changes, with the word before it.
 fn essence(e: Edit) -> str {
     if e.after == "" { return "the whole line removed" }
@@ -459,8 +487,7 @@ fn explains(reason: str) -> bool {
     seen.len() >= 6
 }
 
-fn record_score(mut score: Score, status: str, e: Edit, m: Manifest) fails { Stop } {
-    let change = changed(e)
+fn record_score(mut score: Score, status: str, e: Edit, place: str, m: Manifest) fails { Stop } {
     if status == "noncompiling" {
         score.invalid += 1
         // Much code needs all its lines. Without one it cannot be built, and that says nothing about the cases.
@@ -471,11 +498,12 @@ fn record_score(mut score: Score, status: str, e: Edit, m: Manifest) fails { Sto
     score.tried.push(e.line)
     if status == "caught" { score.caught += 1; return }
     if status != "survived" { fail Stop { why: "corrupt mutation record" } }
-    let key = digest(change)
+    let key = claim(place,e)
+    let old = digest(changed(e))
     let reason = ""
     let thin = false
     for item in m.equivalent {
-        if item.id.len() >= 16 && std.text.starts_with(key,item.id) {
+        if item.id.len() >= 16 && (std.text.starts_with(key,item.id) || std.text.starts_with(old,item.id)) {
             if explains(item.reason) { reason = item.reason.clone() } else { thin = true }
         }
     }
@@ -536,6 +564,7 @@ fn attempt_all(dir: str, temp: str, cache: str, m: Manifest, lines: Vec<str>, to
 fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>, sample: bool) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { Stop, std.sys.IoError } {
     let started = std.sys.Clock.now()
     let lines = std.text.lines(read("$dir/unit.blood")?)
+    let home = places(lines)
     let edits = candidates(lines)
     let limit = if sample && edits.len() > m.mutation_limit { m.mutation_limit } else { edits.len() }
     if m.mutation_seconds > 86400 { fail Stop { why: "mutation_seconds cannot exceed one day" } }
@@ -548,7 +577,7 @@ fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>, sample: bool) ->
         let id = digest(changed(edits[i]))
         let status = if std.sys.Fs.exists("$cache/$id")? { still(read("$cache/$id")?,suites,mut now) } else { "" }
         if status != "" {
-            record_score(mut score,status,edits[i],m)?
+            record_score(mut score,status,edits[i],home[edits[i].line],m)?
             score.cached += 1
         } else { todo.push(edits[i].clone()) }
     }
@@ -558,7 +587,7 @@ fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>, sample: bool) ->
     for e in todo {
         let id = digest(changed(e))
         let status = if std.sys.Fs.exists("$cache/$id")? { still(read("$cache/$id")?,suites,mut now) } else { "" }
-        if status != "" { record_score(mut score,status,e,m)? }
+        if status != "" { record_score(mut score,status,e,home[e.line],m)? }
     }
     std.sys.Fs.remove_tree(temp)?
     let left = limit-score.ran-score.invalid
@@ -655,6 +684,18 @@ test "a survivor shows only what changed" {
     assert std.text.contains(essence(d),"->")
     let s: Vec<Survivor> = [Survivor { line: 3, before: "b", change: "x -> y", id: "2" },Survivor { line: 1, before: "a", change: "p -> q", id: "1" },Survivor { line: 3, before: "b", change: "x -> z", id: "3" }]
     assert survivors(s) == "\nline 1: a\n  p -> q id=1\nline 3: b\n  x -> y id=2\n  x -> z id=3"
+}
+
+test "an explanation survives lines added above its function" {
+    let lines: Vec<str> = ["fn a() -> i64 {","    1","}","","fn b(x: i64) -> i64 {","    if x > 2 { return 2 }","    x","}"]
+    let moved: Vec<str> = ["// note","fn new() -> i64 { 0 }","","fn a() -> i64 {","    1","}","","fn b(x: i64) -> i64 {","    // a remark","    if x > 2 { return 2 }","    x","}"]
+    let other: Vec<str> = ["fn b(x: i64) -> i64 {","    if x > 2 { return 2 }","    x + 1","}"]
+    let e = Edit { line: 5, before: lines[5].clone(), after: "    if x >= 2 { return 2 }" }
+    let id = claim(places(lines)[5],e)
+    assert places(moved).len() == moved.len()
+    assert claim(places(moved)[9],e) == id
+    assert claim(places(other)[1],e) != id
+    assert places(lines)[5] != places(lines)[6]
 }
 
 test "a reason has to say something" {

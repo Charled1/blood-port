@@ -11,7 +11,7 @@ fn catalog() -> Vec<mcp.Tool> fails { mcp.Error } {
     let schema = r#"{"type":"object","properties":{"unit":{"type":"string"}},"required":["unit"],"additionalProperties":false}"#
     [
         mcp.Tool.new("guide","How to port one function manually",mcp.Schema.empty_object()),
-        mcp.Tool.new("survey","Inspect a source-relative folder, dot for root",mcp.Schema.parse(r#"{"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}"#)?),
+        mcp.Tool.new("survey","List the functions of a source-relative folder or file, dot for root",mcp.Schema.parse(r#"{"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}"#)?),
         mcp.Tool.new("new_port","Create an independent unit from a source-relative file",mcp.Schema.parse(r#"{"type":"object","properties":{"unit":{"type":"string"},"source":{"type":"string"},"functions":{"type":"array","items":{"type":"string"}},"types":{"type":"string"}},"required":["unit","source","functions","types"],"additionalProperties":false}"#)?),
         mcp.Tool.new("record","Run the trusted original and replace the recording",mcp.Schema.parse(schema)?),
         mcp.Tool.new("compare","Rebuild and compare recorded cases",mcp.Schema.parse(schema)?),
@@ -29,10 +29,7 @@ fn answer(work: str, src: str, call: mcp.Tool.Call, mut prefix: str) -> str need
         return "Survey, isolate a pure function, new_port, write cases.jsonl and record. Implement the Blood code yourself. Define a typed generator per function. Give a string the parts your code looks for, such as quotes or separators. Compare, fuzz, mutation, bench, gate, then android_build. Kotlin List<Double?> needs explicit warm-up nulls. Preserve average order and Wilder seed. ULong needs a string on the wire. Rust Option maps to explicit null, check overflow and borrowing. JS undefined differs from null, Number is f64, floor before clamping, arrays are objects and UTF-16 length differs from UTF-8 bytes. Tag exceptional floats. Object order is ignored. Keep SQL outside, pass rows as lists of objects. Review all commands first."
     }
     if call.name == "survey" {
-        let p = checked(src,call.decode<Folder>()?.path)?
-        let s = "Text heuristic only. Pure functions first. Review Android/Compose, coroutines, I/O, network, reflection, Double math and Unicode. JS: ESM/CommonJS, node:, async, closures, dynamic objects, regex, Number vs integer, JSON shapes and UTF-16 indexing."
-        walk(p,0,mut s)?
-        return s
+        return survey(src,call.decode<Folder>()?.path)?
     }
     if call.name == "new_port" { return create(work,src,call.decode<Create>()?)? }
     let unit = call.decode<UnitArg>()?.unit
