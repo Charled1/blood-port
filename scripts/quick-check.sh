@@ -221,6 +221,52 @@ expect 7 encod error
 expect 8 'shipping.mjs 1K: shipping' ok
 expect 9 'shipping:' ok
 
+if command -v java kotlinc > /dev/null; then
+    echo '== Kotlin functions are called by name'
+    unset JAVA_TOOL_OPTIONS
+    kotlin=kotlinc
+    if command -v cygpath > /dev/null; then kotlin=kotlinc.bat; fi
+    cat > "$source_root/Shipping.kt" <<'KT'
+package demo
+
+data class Order(val price: Int, val count: Int, val member: Boolean = false)
+
+fun shipping(order: Order): Int {
+    val sum = order.price * order.count
+    if (order.member || sum >= 5000) return 0
+    return if (order.count > 10) 1295 else 795
+}
+KT
+    "$kotlin" -nowarn -include-runtime -d "$work/kotlin.jar" "$source_root/Shipping.kt" scripts/kotlin/Sample.kt
+    call() { java -cp "$work/kotlin.jar" runner/Jvm.java sample.SampleKt sample.Shop sample.Till 2> "$log"; }
+    call < scripts/kotlin/cases.jsonl | tr -d '\r' | diff - scripts/kotlin/answers.jsonl
+    while IFS='|' read -r row why; do
+        if call <<< "$row"; then echo "Accepted $row" >&2; exit 1; fi
+        grep -qF "$why" "$log" || { echo "Expected: $why" >&2; cat "$log" >&2; exit 1; }
+    done < scripts/kotlin/refused.txt
+    ask new_port '{"unit":"kotlin","source":"Shipping.kt","functions":["shipping"],"types":"Order -> cents"}'
+    expect 1 'runner/Jvm.java' ok
+    cp demo/work/shipping/{unit.blood,main.blood,package.blood,cases.jsonl} "$work/kotlin/"
+    node - "$work/kotlin/manifest.json" demo/work/shipping/manifest.json <<'JS'
+const fs = require('node:fs')
+const [file, like] = process.argv.slice(2)
+const m = JSON.parse(fs.readFileSync(file))
+m.original = ['java', '-cp', '../kotlin.jar', '../../../runner/Jvm.java', 'demo.ShippingKt']
+m.runner_files = ['kotlin.jar']
+m.generators = JSON.parse(fs.readFileSync(like)).generators
+fs.writeFileSync(file, JSON.stringify(m))
+JS
+    ask record "$(unit kotlin)" gate "$(unit kotlin)" bench "$(unit kotlin)"
+    expect 1 'Recorded 6' ok
+    expect 2 'finished: full mutation score' ok
+    expect 2 'Not shown that the original was built from Shipping.kt' ok
+    expect 3 'Calculation only' ok
+elif [ -n "${CI:-}" ]; then
+    echo 'java and kotlinc are needed here' >&2; exit 1
+else
+    echo '== Kotlin: skipped, needs java and kotlinc'
+fi
+
 if [ -n "${PORT_NDK_CC:-}" ]; then
     echo '== Android library'
     ask android_build "$(unit right)"

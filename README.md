@@ -4,7 +4,7 @@ An MCP server that checks code you move to [Blood](https://github.com/anomalyco/
 
 **It does not translate code.** You or your coding agent write the Blood version. blood-port runs the original and the port on the same inputs, compares the answers bit for bit, and refuses to say "finished" while anything differs.
 
-It works with any original that can read JSON lines and answer in JSON lines. Runners for Node, the JVM and Rust are in `runner/`.
+It works with any original that can read JSON lines and answer in JSON lines. `runner/` has one for JavaScript and one for Kotlin and Java that call your functions by name, and a small sample for Rust.
 
 ## Why the gate can say no
 

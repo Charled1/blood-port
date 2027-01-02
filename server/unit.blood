@@ -57,7 +57,8 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
     save("$dir/package.blood", r#"Package { name: "unit", entry: "unit.main", caps: [.Stdio] }"#)?
     save("$dir/unit.blood", code)?
     save("$dir/cases.jsonl","")?
-    "Created $dir. Set original in manifest.json, replace PORT_STUB functions and add cases."
+    let how = if script(a.source) { r#" to ["node","<blood-port>/runner/node.mjs","<path of the source>"]"# } else if std.text.ends_with(a.source,".kt") || std.text.ends_with(a.source,".java") { r#" to ["java","-cp","<compiled classes and libraries>","<blood-port>/runner/Jvm.java","<package>.<Class>"]. Functions outside a class in Text.kt are in TextKt. List the jars or classes in runner_files"# } else { "" }
+    "Created $dir. Set original in manifest.json$how. Replace PORT_STUB functions and add cases."
 }
 
 fn timing(dir: str, argv: Vec<str>, input: str) -> str needs { std.sys.Env, std.sys.Process, std.sys.Clock } fails { Stop, std.sys.IoError } {

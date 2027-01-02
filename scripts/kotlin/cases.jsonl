@@ -1,0 +1,27 @@
+{"function":"grow","args":[[{"$type":"Circle","r":1.5},{"$type":"Box","w":3},{"$type":"Dot"}]]}
+{"function":"take","args":[{"name":"İş 😀","amounts":[1,9007199254740993]}]}
+{"function":"take","args":[{"name":null,"amounts":[],"level":"HIGH"},4]}
+{"function":"take","args":[null,4,"x"]}
+{"function":"maybe","args":[[1,null,0,-2.5]]}
+{"function":"negative","args":[-3]}
+{"function":"count","args":[["b","a","b"]]}
+{"function":"loose","args":[["q","c","zz","a"]]}
+{"function":"turn","args":[{"$map":[[3,"LOW"],[1,"HIGH"]]}]}
+{"function":"flip","args":[{"bits":"18446744073709551615","small":4294967295}]}
+{"function":"most","args":[]}
+{"function":"some","args":[]}
+{"function":"half","args":[{"b":2}]}
+{"function":"grid","args":[[[1,2],[3]]]}
+{"function":"first","args":["\u0131\n"]}
+{"function":"refuse","args":[0]}
+{"function":"noisy","args":[7]}
+{"function":"hidden","args":[0.5,-3]}
+{"function":"own","args":[9223372036854775806]}
+{"function":"twice","args":["a\"\\\t"]}
+{"function":"same","args":["5"]}
+{"function":"same","args":[5]}
+{"function":"tax","args":[200]}
+{"function":"tax","args":[200,10]}
+{"function":"add","args":[2],"self":{"start":10}}
+{"function":"add","args":[2],"self":{"start":10,"step":1}}
+{"function":"make","args":[3]}

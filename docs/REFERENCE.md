@@ -69,12 +69,33 @@ Return exceptions as a JSON object such as `{"error":"IllegalArgumentException"}
 
 Process timings include startup, transport and JSON. One discarded pass precedes five measured runs. For inner timings, both adapters must recognize a leading `{"$bench":1000}` control line, parse the subsequent ordinary cases once, warm up for 1000 passes, then return five lines of elapsed nanoseconds for 1000 passes each. This protocol is implemented for the three examples. It assumes synchronous calculations and includes dispatch, result construction and consumption, including expected exceptions. It excludes parsing, serialization and process startup. The server reports median and range per call over the recorded mix. PC results do not predict device performance.
 
+## Kotlin and Java originals
+
+runner/Jvm.java needs JDK 17 or later and no build step. Compile the original first, for example with Gradle or `kotlinc -include-runtime -d prices.jar Prices.kt`. Then name the classes to search:
+
+```json
+"original": ["java", "-cp", "../prices.jar", "C:/path/to/blood-port/runner/Jvm.java", "shop.Prices", "shop.TextKt"],
+"runner_files": ["prices.jar"]
+```
+
+Separate several class path entries with `;` on Windows and `:` on Linux. Functions outside a class in Text.kt are in TextKt. If a class mentions Android types, add android.jar of the SDK. Only the names are needed, so the function itself must not call Android.
+
+- A case is `{"function":"total","args":[...]}`. Arguments left out at the end take their Kotlin defaults. An extension function takes its receiver first. Private and internal functions work, too.
+- Top-level functions, objects and companions need nothing else. For a function of a class, add its constructor properties as `"self":{"start":10}`. Every case starts from a new instance.
+- Numbers must fit their type. Enums are their names, characters are texts, lists and arrays are arrays. A data class is an object with its properties. For a sealed or abstract type add the kind: `{"$type":"Circle","r":1.5}`. Answers carry `$type` in the same places.
+- Maps and sets come back as `$map` and `$set` in their own order. A HashMap or HashSet has no order to rely on, so its entries are sorted as text. Maps and sets may also be given as an object and an array.
+- ULong properties are decimal strings. An unsigned or value class argument, and an unsigned result outside a class, is refused, because Java sees only a plain number there.
+- Nonfinite numbers, negative zero, BigInteger and undefined are written as for Node. An exception becomes `{"error":"IllegalArgumentException"}`. What the original prints goes to stderr.
+- Suspend functions, lambdas and type parameters as arguments, and overloads that accept the same case are refused. Call them through a small function of your own.
+- If an argument without a default follows one with a default, give both. A missing number there would be 0.
+- Inner timings include the reflective call.
+
 ## Examples and limits
 
 - indicators covers EMA, Wilder RSI, MACD, ATR, extreme wick and four-hour trend. Use finite series and positive periods. Optional high and low arrays default to close plus or minus one. Empty wick windows produce a structured error. The C export computes RSI from gain and loss.
 - hash covers pixel blocks, Hamming distance and similarity, excluding Bitmap scaling. Hash bits are unsigned decimal strings. The export computes distance.
 - limits covers only sanitizeGuardLimits from repeat-guard.js, including default groups, floors, caps and warnings. The C export clamps the step limit. This experiment does not replace the app's guard.
-- runner/Oracle.java calls the compiled Kotlin classes. runner/node.mjs invokes an exported JS function with an args array. runner/square.rs accepts exactly the compact shape `{"function":"square","n":-7}` and prints 49. Adapt these runners to each original's types.
+- runner/Jvm.java calls compiled Kotlin or Java functions by name. See below. runner/Oracle.java is the older adapter of the examples, written for these functions only. runner/node.mjs invokes an exported JS function with an args array. runner/square.rs accepts exactly the compact shape `{"function":"square","n":-7}` and prints 49. Adapt these runners to each original's types.
 
 Use only trusted, offline workspaces, tools and originals. The server has Env, Fs, Process, Clock and Stdio capabilities and no Net capability. It rejects traversal, alternate streams and links in tool paths. It never accepts a command in an MCP call. Manifest programs, native code, the compiler and descendants execute with your OS privileges. Blood capabilities do not sandbox them or enforce network or filesystem isolation on external executables. Use OS isolation for untrusted code. Avoid concurrent edits and filesystem aliases. Source hashing covers the named file, not dependencies or compiled bytecode. Review and refresh those separately.
 

@@ -1,0 +1,17 @@
+{"function":"both","args":[5]}|several functions named both
+{"function":"any","args":[5]}|expected Object
+{"function":"unsigned","args":[5]}|unsigned or value class
+{"function":"act","args":[5]}|expected Function0
+{"function":"lazy","args":[]}|cannot write
+{"function":"later","args":[5]}|suspend function
+{"function":"top","args":[]}|may return an unsigned number
+{"function":"half","args":[{"a":2}]}|lacks b
+{"function":"nope","args":[5]}|no such function
+{"function":"refuse","args":[5.5]}|expected int, found 5.5
+{"function":"refuse","args":[null]}|expected int, found null
+{"function":"refuse","args":[]}|takes 1 args without defaults
+{"function":"grow","args":[[{"r":1}]]}|Name the kind in $type
+{"function":"flip","args":[{"bits":-1,"small":1}]}|expected an unsigned number
+{"function":"take","args":[{"name":"x","amount":[]}]}|amount is not one of
+{"function":"add","args":[1]}|self lacks start
+{"function":"refuse","args":[1]x}|invalid JSON at character 32
