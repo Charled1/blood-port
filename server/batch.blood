@@ -1,5 +1,7 @@
 namespace port;
 
+fn crash() -> str { r#"{"error":"RunnerCrash"}"# }
+
 /// Bisect crashes to retain successful neighbours. Timeout is a hard refusal.
 fn segment(dir: str, argv: Vec<str>, rows: Vec<str>, start: u64, end: u64, mut out: str, mut retries: u64, mut crashed: str, fast: bool, limit_ms: u64) needs { std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError } {
     let chunk = ""
@@ -19,13 +21,17 @@ fn segment(dir: str, argv: Vec<str>, rows: Vec<str>, start: u64, end: u64, mut o
     }
     if fast { fail Stop { why: "mutant crashed" } }
     if retries == 0 {
-        if crashed != "" { fail Stop { why: "unfinished: input $crashed actual RunnerCrash (isolation retry limit)" } }
+        if crashed != "" { fail Stop { why: "unfinished: input ${clip(crashed,400)} actual RunnerCrash (isolation retry limit). ${complaint(dir,argv,crashed)}" } }
         fail Stop { why: "runner repeatedly failed during isolation" }
     }
     retries -= 1
     if end == start+1 {
         if crashed == "" || rows[start].len() < crashed.len() { crashed = rows[start].clone() }
-        out.push("{\"error\":\"RunnerCrash\"}\n")
+        out.push("${crash()}\n")
+        // Nothing has worked so far, so the program itself is broken. Say why instead of trying every case.
+        if out.len() >= 3*(crash().len()+1) && std.text.replace(out,"${crash()}\n","") == "" {
+            fail Stop { why: "unfinished: input ${clip(crashed,400)} actual RunnerCrash, as on every case tried. ${complaint(dir,argv,crashed)}" }
+        }
         return
     }
     let mid = (start+end)/2

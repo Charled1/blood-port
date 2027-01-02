@@ -38,8 +38,12 @@ fn answer(work: str, src: str, call: mcp.Tool.Call, mut prefix: str) -> str need
     let unit = call.decode<UnitArg>()?.unit
     if !id(unit) || !safe(unit) { fail Stop { why: "invalid unit" } }
     let dir = checked(work,unit)?
-    let m = std.json.decode<Manifest>(read("$dir/manifest.json")?)?
-    prefix.push("absolute tolerance=${m.tolerance} (0 = bit-exact) | ")
+    let text = read("$dir/manifest.json")?
+    let m = std.json.decode<Manifest>(text) catch { std.json.Bad { at, field, expected, found } => {
+        let bad = std.json.Bad { at, field, expected, found }
+        fail Stop { why: "manifest.json line ${bad.location(raw(text).view_of()).line}: ${explain(bad)}" }
+    } }
+    if m.tolerance != 0.0 { prefix.push("absolute tolerance=${m.tolerance} | ") }
     let hash = digest(read(checked(src,m.source)?)?)
     let suites: Vec<Suite> = Vec.new()
     let result = verify(dir,m,hash,call.name,mut suites)?
@@ -62,7 +66,7 @@ fn serve(work: str, src: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, 
                 mcp.Tool.Result.text("$prefix$body")
             } catch {
                 Stop { why } => mcp.Tool.Result.error("$prefix$why"),
-                std.json.Bad { .. } => mcp.Tool.Result.error("${prefix}invalid JSON or arguments"),
+                std.json.Bad { at, field, expected, found } => mcp.Tool.Result.error("${prefix}invalid arguments: ${explain(std.json.Bad { at, field, expected, found })}"),
                 std.sys.IoError { path, kind, .. } => mcp.Tool.Result.error("${prefix}I/O $kind $path"),
             }
             let _ = session.reply_tool(call.id,move result)

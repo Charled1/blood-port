@@ -4,9 +4,10 @@ namespace port;
 struct Exception { id: str, reason: str }
 struct Edit { line: u64, before: str, after: str }
 struct Suite { input: str, expected: str, version: str, reference_ms: u64, port_ms: u64 }
+struct Survivor { line: u64, before: str, change: str, id: str }
 struct Score {
     ran: u64 = 0, caught: u64 = 0, refused: bool = false, details: str = "",
-    builds: u64 = 0, runs: u64 = 0, cached: u64 = 0, invalid: u64 = 0, refused_lines: Vec<u64> = [], tried: Vec<u64> = []
+    builds: u64 = 0, runs: u64 = 0, cached: u64 = 0, invalid: u64 = 0, refused_lines: Vec<u64> = [], tried: Vec<u64> = [], left: Vec<Survivor> = [], explained: Vec<u64> = []
 }
 
 /// True for each byte that is code, false inside quotes and comments.
@@ -264,6 +265,41 @@ fn changed(e: Edit) -> str {
     "unit.blood:${e.line+1} ${std.text.trim(e.before)} -> ${std.text.trim(e.after)}"
 }
 
+/// Only the part of a line that an edit changes, with the word before it.
+fn essence(e: Edit) -> str {
+    let a = e.before
+    let b = e.after
+    let from = 0u64
+    while from < a.len() && from < b.len() && a.byte(from) == b.byte(from) { from += 1 }
+    let tail = 0u64
+    while tail < a.len()-from && tail < b.len()-from && a.byte(a.len()-1-tail) == b.byte(b.len()-1-tail) { tail += 1 }
+    let spaces = 0u64
+    while from > 0 {
+        if a.byte(from-1) == 32 { spaces += 1; if spaces == 2 { break } }
+        from -= 1
+    }
+    while tail > 0 && a.byte(a.len()-tail) != 32 { tail -= 1 }
+    "${std.text.trim(a[from..a.len()-tail].clone())} -> ${std.text.trim(b[from..b.len()-tail].clone())}"
+}
+
+/// Survivors by line, at most ten lines of code. The rest can wait until these are settled.
+fn survivors(all: Vec<Survivor>) -> str {
+    let out = ""
+    let lines: Vec<u64> = Vec.new()
+    for s in all { lines.push(s.line) }
+    let order = unique(lines)
+    for k in 0..order.len() {
+        if k == 10 { out.push("\nand more at lines ${ranges(order.slice(10,order.len()))}"); break }
+        let named = false
+        for s in all {
+            if s.line != order[k] { continue }
+            if !named { out.push("\nline ${s.line}: ${clip(s.before,160)}"); named = true }
+            out.push("\n  ${clip(s.change,160)} id=${s.id}")
+        }
+    }
+    out
+}
+
 fn inputs(work: str, dir: str, m: Manifest, suites: Vec<Suite>) -> str needs { std.sys.Fs } fails { std.sys.IoError, Stop } {
     let fingerprint = "mutation-v4 ${m.sha256} ${m.seed} ${m.samples} ${m.tolerance}"
     fingerprint.push(std.json.encode(m.generators))
@@ -328,10 +364,12 @@ fn record_score(mut score: Score, status: str, e: Edit, m: Manifest) fails { Sto
     let key = digest(change)
     let reason = ""
     for item in m.equivalent {
-        if item.id == key && std.text.starts_with(item.reason,"same behaviour because ") && std.text.trim(item.reason).len() > 23 { reason = item.reason.clone() }
+        if item.id.len() >= 16 && std.text.starts_with(key,item.id) && std.text.starts_with(item.reason,"same behaviour because ") && std.text.trim(item.reason).len() > 23 { reason = item.reason.clone() }
     }
-    if reason == "" { score.refused = true }
-    score.details.push("\nsurvivor $change id=$key $reason")
+    if reason == "" {
+        score.refused = true
+        score.left.push(Survivor { line: e.line+1, before: std.text.trim(e.before), change: essence(e), id: key[0..16].clone() })
+    } else { score.explained.push(e.line+1) }
 }
 
 fn build_wave(dir: str, temp: str, cache: str, m: Manifest, lines: Vec<str>, edits: Vec<Edit>, suites: Vec<Suite>, deadline: u64, mut score: Score) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
@@ -404,12 +442,12 @@ fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>, sample: bool) ->
     } catch { failure => { std.sys.Fs.remove_tree(temp)?; fail failure } }
     std.sys.Fs.remove_tree(temp)?
     let left = limit-score.ran-score.invalid
-    let mode = if sample { "sample only, ${edits.len()-limit} skipped" } else { "full" }
-    let reference = suites[0].reference_ms + suites[1].reference_ms
-    if score.invalid > 0 { score.details.push("\nNoncompiling edits at unit.blood lines ${ranges(unique(score.refused_lines))}") }
+    if score.left.len() > 0 { score.details.push("\nNo case notices these edits. Add a case for each, or explain it in equivalent:${survivors(score.left)}") }
+    if score.explained.len() > 0 { score.details.push("\nExplained at lines ${ranges(unique(score.explained))}") }
+    if score.invalid > 0 { score.details.push("\n${score.invalid} did not compile, at lines ${ranges(unique(score.refused_lines))}") }
     if !sample {
         let missed = unchecked(lines,score.tried)
-        if missed.len() > 0 { score.details.push("\nNo fault tried at unit.blood lines ${ranges(missed)}. Check these by hand") }
+        if missed.len() > 0 { score.details.push("\nNo fault tried at lines ${ranges(missed)}. Check these by hand") }
         let others = ""
         for file in std.sys.Fs.list(dir)? {
             let n = file.name
@@ -417,7 +455,8 @@ fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>, sample: bool) ->
         }
         if others != "" { score.details.push("\nNo fault tried in files:$others") }
     }
-    let report = "$mode mutation score ${score.caught}/${score.ran}, ${score.invalid} noncompiling, ${score.cached} cached. ms original/recording $reference, builds ${score.builds/1000000}, mutant runs ${score.runs/1000000}${score.details}"
+    let mode = if sample { "sample only, ${edits.len()-limit} skipped" } else { "full" }
+    let report = "$mode mutation score ${score.caught}/${score.ran}, ${score.cached} cached, ${(std.sys.Clock.now()-started)/1000000000} s${score.details}"
     if left > 0 { fail Stop { why: "mutation incomplete, $left left. $report" } }
     if score.ran == 0 || score.refused { fail Stop { why: "unfinished: $report" } }
     if sample { return report }
@@ -459,4 +498,13 @@ test "numbers carry and borrow" {
         assert s == want
     }
     assert bump("0",false) is .None
+}
+
+test "a survivor shows only what changed" {
+    let e = Edit { line: 0, before: "    if member || sum >= 4999 { return 0 }", after: "    if member || sum >= 4998 { return 0 }" }
+    assert essence(e) == ">= 4999 -> >= 4998"
+    let d = Edit { line: 0, before: "    if a && b { x }", after: "    if b { x }" }
+    assert std.text.contains(essence(d),"->")
+    let s: Vec<Survivor> = [Survivor { line: 3, before: "b", change: "x -> y", id: "2" },Survivor { line: 1, before: "a", change: "p -> q", id: "1" },Survivor { line: 3, before: "b", change: "x -> z", id: "3" }]
+    assert survivors(s) == "\nline 1: a\n  p -> q id=1\nline 3: b\n  x -> y id=2\n  x -> z id=3"
 }

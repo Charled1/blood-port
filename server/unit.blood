@@ -1,6 +1,6 @@
 namespace port;
 
-@derive(std.Json)
+@derive(std.Json) @std.Json(deny_unknown_fields)
 struct Manifest {
     source: str, sha256: str, functions: Vec<str>, types: str,
     original: Vec<str>, build: Vec<str>, run: Vec<str>, version: Vec<str>, android: Vec<str>,
@@ -106,8 +106,8 @@ fn verify(dir: str, m: Manifest, hash: str, op: str, mut suites: Vec<Suite>) -> 
     let cases = std.text.lines(input)
     if cases.len() == 0 || input == "" { why.push(" no cases;") }
     let covered: Vec<str> = Vec.new()
-    for line in cases {
-        let v = std.json.Value.parse(line)?
+    for i in 0..cases.len() {
+        let v = value(cases[i],"cases.jsonl line ${i+1}")?
         let .Some(f) = v.get_view("function") else { fail Stop { why: "missing function" } }
         let .Some(name) = f.as_str() else { fail Stop { why: "invalid function" } }
         let known = false
@@ -138,7 +138,8 @@ fn verify(dir: str, m: Manifest, hash: str, op: str, mut suites: Vec<Suite>) -> 
     let expected = if generated || op == "record" {
         batch(dir,m.original,input)?
     } else {
-        let rec = std.json.decode<Recording>(read(path)?)?
+        let stored = read(path)?
+        let rec = std.json.decode<Recording>(stored) catch { std.json.Bad { .. } => fail Stop { why: "recording.json is damaged, run record again" } }
         if rec.sha256 != hash || rec.inputs != digest(input) || std.json.encode(rec.original) != std.json.encode(m.original) {
             fail Stop { why: "unfinished: recording source, inputs or command changed" }
         }
@@ -147,17 +148,22 @@ fn verify(dir: str, m: Manifest, hash: str, op: str, mut suites: Vec<Suite>) -> 
     let reference_ms = (std.sys.Clock.now()-reference_start)/1000000
     let answers = std.text.lines(expected)
     if answers.len() != cases.len() { fail Stop { why: "wrong original answer count ${answers.len()} for ${cases.len()} cases" } }
-    for line in answers { let _ = std.json.Value.parse(line)? }
+    let broken = 0u64
+    let witness = 0u64
+    for i in 0..answers.len() {
+        let _ = value(answers[i],"answer ${i+1} of the original")?
+        if answers[i] == crash() { if broken == 0 { witness = i }; broken += 1 }
+    }
     if op == "record" {
+        if broken == cases.len() { fail Stop { why: "the original fails on every case. ${complaint(dir,m.original,cases[0])}" } }
         let rec = Recording { sha256: hash.clone(), inputs: digest(input), answers: expected.clone(), original: m.original.clone() }
         let data = std.json.encode(rec)
         if data.len() > 67108864 { fail Stop { why: "recording too large" } }
         save(path,data)?
-        return "Recorded ${cases.len()} cases, SHA-256 $hash"
+        let note = if broken == 0 { "" } else { ". The original crashed on $broken, first on line ${witness+1}. ${complaint(dir,m.original,cases[witness])}" }
+        return "Recorded ${cases.len()} cases$note"
     }
-    for line in answers {
-        if line == r#"{"error":"RunnerCrash"}"# { fail Stop { why: "unfinished: original crashed, inspect the recorded errors" } }
-    }
+    if broken > 0 { fail Stop { why: "unfinished: the original crashed on $broken cases, first on ${clip(cases[witness],400)}. ${complaint(dir,m.original,cases[witness])}" } }
     if op == "bench" {
         let live = std.text.lines(batch(dir,m.original,input)?)
         if live.len() != answers.len() { fail Stop { why: "original changed answer count" } }
@@ -172,22 +178,46 @@ fn verify(dir: str, m: Manifest, hash: str, op: str, mut suites: Vec<Suite>) -> 
     let actual = std.text.lines(batch(dir,m.run,input)?)
     let port_ms = (std.sys.Clock.now()-port_start)/1000000
     if actual.len() != cases.len() { fail Stop { why: "wrong port answer count ${actual.len()}" } }
-    let errors = 0u64
-    let detail = ""
-    let shortest = 67108865u64
+    let wrong: Vec<u64> = Vec.new()
     for i in 0..cases.len() {
-        if !equal(std.json.Value.parse(answers[i])?, std.json.Value.parse(actual[i])?,m.tolerance) {
-            errors += 1
-            if cases[i].len() < shortest { shortest = cases[i].len(); detail = ""; detail.push("\nshortest input ${cases[i]} expected ${answers[i]} actual ${actual[i]}") }
-        }
+        if answers[i] != actual[i] && !equal(value(answers[i],"answer")?,value(actual[i],"answer ${i+1} of the port")?,m.tolerance) { wrong.push(i) }
     }
-    let stats = "$report ${cases.len()} cases, $errors differences$detail"
-    if errors > 0 { fail Stop { why: "unfinished: $stats" } }
+    let stats = std.text.trim("$report ${cases.len()} cases, ${wrong.len()} differences")
+    let kept = "$dir/differences.jsonl"
+    if wrong.len() > 0 {
+        let shown = 0u64
+        // The shortest inputs first. Three are enough to see a pattern.
+        wrong.sort_by() { x, y => if cases[x].len() == cases[y].len() { cases[x].cmp(cases[y]) } else { cases[x].len().cmp(cases[y].len()) } }
+        let crashed = false
+        let full = ""
+        let cut = false
+        for k in 0..wrong.len() {
+            let i = wrong[k]
+            if k > 0 && cases[i] == cases[wrong[k-1]] { continue }
+            if shown == 3 { break }
+            shown += 1
+            full.push(cases[i])
+            full.push("\n")
+            if cases[i].len() > 400 { cut = true }
+            let head = if k == 0 { "shortest input" } else { "input" }
+            stats.push("\n$head ${clip(cases[i],400)} ${parting(value(answers[i],"answer")?,value(actual[i],"answer")?,m.tolerance,r"$")}")
+            if !crashed && actual[i] == crash() {
+                crashed = true
+                stats.push(". ${complaint(dir,m.run,cases[i])}")
+            }
+        }
+        if cut {
+            save(kept,full)?
+            stats.push("\nThe whole inputs are in differences.jsonl")
+        }
+        fail Stop { why: "unfinished: $stats" }
+    }
+    if std.sys.Fs.exists(kept)? { std.sys.Fs.remove(kept)? }
     if op == "bench" {
         let j = timing(dir,m.original,input)?
         let b = timing(dir,m.run,input)?
         let inner = inner_times(dir,m,input,cases.len())?
-        return "$stats. $inner. PC time is not phone time. Process + batch, warm-up 1, n=5, min/max. Original $j, Blood $b"
+        return "$stats. $inner. PC time is not phone time. Process + batch, n=5. Original $j, Blood $b"
     }
     if op == "gate" || op == "fuzz" || op == "mutation" {
         suites.push(Suite { input: input.clone(), expected: expected.clone(), version: version.clone(), reference_ms, port_ms })
