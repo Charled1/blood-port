@@ -1,0 +1,31 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/install-blood.sh
+      - run: bash scripts/quick-check.sh
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/install-blood.sh
+      - run: (yes || true) | "$(cygpath -u "$ANDROID_HOME")/cmdline-tools/latest/bin/sdkmanager.bat" "ndk;$NDK_VERSION" > /dev/null
+      - run: bash scripts/quick-check.sh

@@ -18,7 +18,17 @@ It is still testing, not proof. It knows the inputs it tried and the faults it c
 
 ## Try it
 
-It has been built and run only on **64-bit Windows, in Git Bash**. You need:
+It runs on **64-bit Windows, in Git Bash**, and on **x86-64 Linux**. Android libraries can be built on Windows only.
+
+On Linux you need Clang 16 or later and Node. Then:
+
+```bash
+bash scripts/install-blood.sh   # Blood 0.0.24, into build/blood
+bash scripts/build.sh
+bash scripts/demo.sh
+```
+
+On Windows you need:
 
 - [Blood 0.0.24](https://github.com/anomalyco/blood/releases), exactly this version
 - Android NDK 28.2.13676358 (its Clang links the Windows programs, too): `sdkmanager "ndk;28.2.13676358"`
@@ -33,6 +43,8 @@ bash scripts/demo.sh
 ```
 
 The demo checks the Blood version of [a small JavaScript function](demo/source/shipping.mjs). Change a number in `demo/work/shipping/unit.blood` and run it again to see it refused.
+
+After changing blood-port itself, run `bash scripts/quick-check.sh`. GitHub runs the same checks on Linux and Windows for every pull request.
 
 ## Use it with your agent
 
