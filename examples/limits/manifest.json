@@ -261,6 +261,14 @@
   "mutation_seconds": 600,
   "equivalent": [
     {
+      "id": "2198de99a2c59f221a1f35c9dc43400e29a3cbf625af8e152ea7bb95e1ab4d47",
+      "reason": "same behaviour because a number equal to low converts to low on the last line."
+    },
+    {
+      "id": "6a05bd7497cc758f12aa857f6cefaba3bf3fb06463ac54d2379335468e17a26d",
+      "reason": "same behaviour because a number equal to high converts to high on the last line."
+    },
+    {
       "id": "329a5b586fd8f6711ffa6e345a9b9581f54bd574402a52ffc123403192594f8b",
       "reason": "same behaviour because assigning x to warning when both integers are equal leaves warning unchanged."
     }

@@ -168,7 +168,9 @@ fn verify(dir: str, m: Manifest, hash: str, op: str, mut suites: Vec<Suite>) -> 
         }
     }
     if suites.len() == 0 { let _ = invoke(dir,m.build,"")? }
+    let port_start = std.sys.Clock.now()
     let actual = std.text.lines(batch(dir,m.run,input)?)
+    let port_ms = (std.sys.Clock.now()-port_start)/1000000
     if actual.len() != cases.len() { fail Stop { why: "wrong port answer count ${actual.len()}" } }
     let errors = 0u64
     let detail = ""
@@ -188,7 +190,7 @@ fn verify(dir: str, m: Manifest, hash: str, op: str, mut suites: Vec<Suite>) -> 
         return "$stats. $inner. PC time is not phone time. Process + batch, warm-up 1, n=5, min/max. Original $j, Blood $b"
     }
     if op == "gate" || op == "fuzz" || op == "mutation" {
-        suites.push(Suite { input: input.clone(), expected: expected.clone(), version: version.clone(), reference_ms })
+        suites.push(Suite { input: input.clone(), expected: expected.clone(), version: version.clone(), reference_ms, port_ms })
     }
     stats
 }

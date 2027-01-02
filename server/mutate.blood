@@ -3,66 +3,171 @@ namespace port;
 @derive(std.Json)
 struct Exception { id: str, reason: str }
 struct Edit { line: u64, before: str, after: str }
-struct Suite { input: str, expected: str, version: str, reference_ms: u64 }
+struct Suite { input: str, expected: str, version: str, reference_ms: u64, port_ms: u64 }
 struct Score {
     ran: u64 = 0, caught: u64 = 0, refused: bool = false, details: str = "",
-    builds: u64 = 0, runs: u64 = 0, cached: u64 = 0, invalid: u64 = 0
+    builds: u64 = 0, runs: u64 = 0, cached: u64 = 0, invalid: u64 = 0, refused_lines: Vec<u64> = [], tried: Vec<u64> = []
 }
 
-fn candidate(mut edits: Vec<Edit>, i: u64, line: str, old: str, revised: str) {
-    let parts = std.text.split(line,old)
-    if parts.len() != 2 { return }
-    edits.push(Edit { line: i, before: line.clone(), after: "${parts[0]}$revised${parts[1]}" })
+/// True for each byte that is code, false inside quotes and comments.
+fn code_bytes(line: str) -> Vec<bool> {
+    let out: Vec<bool> = Vec.new()
+    let quoted = false
+    let skip = false
+    let comment = false
+    for i in 0..line.len() {
+        let b = line.byte(i)
+        if b == 47 && !quoted && i+1 < line.len() && line.byte(i+1) == 47 { comment = true }
+        if comment { out.push(false); continue }
+        if skip { skip = false; out.push(false); continue }
+        if quoted && b == 92 { skip = true; out.push(false); continue }
+        if b == 34 { quoted = !quoted; out.push(false); continue }
+        out.push(!quoted)
+    }
+    out
+}
+
+fn at(line: str, i: u64, word: str) -> bool {
+    if i + word.len() > line.len() { return false }
+    for k in 0..word.len() { if line.byte(i+k) != word.byte(k) { return false } }
+    true
+}
+
+fn before(line: str, i: u64, word: str) -> bool { i >= word.len() && at(line,i-word.len(),word) }
+
+fn digit(b: u8) -> bool { b >= 48 && b <= 57 }
+
+fn wordy(b: u8) -> bool {
+    let c = std.text.ascii_lower(b)
+    c >= 97 && c <= 122 || c == 95 || digit(c)
+}
+
+fn splice(mut edits: Vec<Edit>, n: u64, line: str, start: u64, end: u64, revised: str) {
+    edits.push(Edit { line: n, before: line.clone(), after: "${line[0..start]}$revised${line[end..line.len()]}" })
+}
+
+/// Moves a decimal literal by one in its last digit. None when it is already zero and should go down.
+fn bump(text: str, up: bool) -> Option<str> {
+    let digits = std.bytes.of_str(text)
+    let pending = true
+    let i = digits.len()
+    while i > 0 && pending {
+        i -= 1
+        let b = digits[i]
+        if !digit(b) { continue }
+        if up && b == 57 { digits[i] = 48; continue }
+        if !up && b == 48 { digits[i] = 57; continue }
+        digits[i] = if up { b + 1 } else { b - 1 }
+        pending = false
+    }
+    if pending && !up { return .None }
+    let s = std.bytes.to_str(digits) catch { Malformed { .. } => return .None }
+    if pending { return .Some("1$s") }
+    let first = 0u64
+    while first + 1 < s.len() && (s.byte(first) == 48 || s.byte(first) == 95) && s.byte(first+1) != 46 { first += 1 }
+    .Some(s[first..s.len()].clone())
+}
+
+/// A wrong limit hides on both sides. The comparison edits need a case exactly at the limit. These need
+/// one on the other side of it, and every other number moves both ways.
+fn literals(mut edits: Vec<Edit>, n: u64, line: str, code: Vec<bool>) {
+    let i = 0u64
+    while i < line.len() {
+        if !code[i] || !wordy(line.byte(i)) { i += 1; continue }
+        let start = i
+        let field = before(line,start,".") && !before(line,start,"..")
+        if !digit(line.byte(i)) || field || at(line,i,"0x") || at(line,i,"0b") || at(line,i,"0o") {
+            while i < line.len() && wordy(line.byte(i)) { i += 1 }
+            continue
+        }
+        while i < line.len() && (digit(line.byte(i)) || line.byte(i) == 95) { i += 1 }
+        if i + 1 < line.len() && line.byte(i) == 46 && digit(line.byte(i+1)) {
+            i += 1
+            while i < line.len() && (digit(line.byte(i)) || line.byte(i) == 95) { i += 1 }
+        }
+        let end = i
+        while i < line.len() && wordy(line.byte(i)) { i += 1 }
+        if at(line,i,"]") && (before(line,start,";") || before(line,start,"; ")) { continue }
+        let text = line[start..end]
+        let signed = before(line,start," -") || before(line,start,"(-")
+        let lead = if signed { start - 1 } else { start }
+        let lower = before(line,lead," >= ") || before(line,lead," < ") || at(line,i," <= ") || at(line,i," > ")
+        let higher = before(line,lead," > ") || before(line,lead," <= ") || at(line,i," < ") || at(line,i," >= ")
+        for up in [false,true] {
+            if lower != higher && up != (higher != signed) { continue }
+            if bump(text,up) is .Some(revised) { splice(mut edits,n,line,start,end,revised) }
+            else if lower && !signed && bump(text,true) is .Some(below) { splice(mut edits,n,line,start,end,"-$below") }
+        }
+    }
+}
+
+/// Every place where one of these stands, also when a line has several.
+fn words(mut edits: Vec<Edit>, n: u64, line: str, code: Vec<bool>, old: str, revised: str) {
+    for i in 0..line.len() {
+        if !code[i] || !at(line,i,old) { continue }
+        let end = i + old.len()
+        if wordy(old.byte(0)) && i > 0 && wordy(line.byte(i-1)) && !std.text.ends_with(old,"(") { continue }
+        if wordy(old.byte(old.len()-1)) && end < line.len() && wordy(line.byte(end)) { continue }
+        splice(mut edits,n,line,i,end,revised)
+    }
+}
+
+/// One-letter operators between two operands, with or without spaces.
+fn operators(mut edits: Vec<Edit>, n: u64, line: str, code: Vec<bool>) {
+    for i in 1..line.len() {
+        if !code[i] { continue }
+        let b = line.byte(i)
+        let revised = if b == 43 { "-" } else if b == 45 { "+" } else if b == 42 { "+" } else if b == 47 { "*" }
+            else if b == 37 { "/" } else if b == 38 { "|" } else if b == 124 { "&" } else if b == 94 { "|" } else { "" }
+        if revised == "" || line.byte(i-1) == b || i + 1 >= line.len() { continue }
+        let left = if line.byte(i-1) == 32 && i > 1 { line.byte(i-2) } else { line.byte(i-1) }
+        let next = line.byte(i+1)
+        if !(wordy(left) || left == 41 || left == 93) || next == b || next == 61 || next == 62 { continue }
+        splice(mut edits,n,line,i,i+1,revised)
+    }
+}
+
+/// Leaves out tests, comments and attributes. Exported wrappers go too, because the checked program
+/// never calls them, and main, which only carries the cases. The report names them as not checked.
+fn mutable_lines(lines: Vec<str>) -> Vec<bool> {
+    let out: Vec<bool> = Vec.new()
+    let skip = false
+    for line in lines {
+        let s = std.text.trim(line)
+        if std.text.starts_with(line,"test ") || std.text.starts_with(line,"@export") || std.text.starts_with(line,"pub fn main(") { skip = true }
+        out.push(!skip && s != "" && !std.text.starts_with(s,"//") && !std.text.starts_with(s,"@") && !std.text.contains(s,"black_box"))
+        if skip && line != "" && line.byte(0) != 32 && std.text.ends_with(s,"}") { skip = false }
+    }
+    out
 }
 
 /// Round-robin across operator families before trying more edits in a family.
 fn candidates(lines: Vec<str>) -> Vec<Edit> {
-    let edits: Vec<Edit> = Vec.new()
     let rules = [
-        (" <= "," > "), (" + "," - "), ("[i]","[i+1]"), ("0.0","1.0"),
-        (" >= "," < "), (" - "," + "), (" == "," != "), (" < "," <= "),
-        (" > "," >= "), ("[i-1]","[i]"), (" + 1"," + 2"), (" - 1"," - 2"),
-        ("1.0","2.0"), ("min(","max("), ("max(","min("), (" != "," == "),
-        ("[n-1]","[n-2]"), ("[n-3]","[n-2]"), (" + 2"," + 1"), (" == 0"," == 1"),
-        (" + 1"," + 0"), ("2.0","3.0"), ("0u64","1u64"), ("0i32","1i32")
+        (" <= "," < "), (" >= "," > "), (" < "," <= "), (" > "," >= "),
+        (" == "," != "), (" != "," == "), (" <= "," > "), (" >= "," < "),
+        ("[i]","[i+1]"), ("[i-1]","[i]"), ("min(","max("), ("max(","min("),
+        (" += "," -= "), (" -= "," += "), (" *= "," /= "), (" /= "," *= "),
+        (" << "," >> "), (" >> "," << "), ("true","false"), ("false","true")
     ]
     let buckets: Vec<Vec<Edit>> = Vec.new()
-    let removed: Vec<Edit> = Vec.new()
+    for _ in 0..rules.len()+3 { buckets.push(Vec.new()) }
+    let allowed = mutable_lines(lines)
     for i in 0..lines.len() {
+        if !allowed[i] { continue }
         let line = lines[i]
-        let s = std.text.trim(line)
-        if std.text.starts_with(s,"test ") { break }
-        if std.text.starts_with(s,"//") { continue }
-        for join in [" && "," || "] {
-            if !std.text.contains(line,join) { continue }
-            let prefix = std.text.split(line,"if ")
-            let parts = if prefix.len() == 2 { std.text.split(prefix[1]," {") } else { std.text.split(s," {") }
-            let expr = parts[0]
-            let terms = std.text.split(expr,join)
-            if terms.len() < 2 { continue }
-            for drop in 0..terms.len() {
-                let replacement = ""
-                for j in 0..terms.len() {
-                    if j == drop { continue }
-                    if replacement != "" { replacement.push(join) }
-                    replacement.push(terms[j])
-                }
-                candidate(mut removed,i,line,expr,replacement)
-            }
+        let code = code_bytes(line)
+        for k in 0..rules.len() {
+            let (old,revised) = rules[k]
+            words(mut buckets[k],i,line,code,old,revised)
         }
+        literals(mut buckets[rules.len()],i,line,code)
+        operators(mut buckets[rules.len()+1],i,line,code)
+        dropped(mut buckets[rules.len()+2],i,line)
     }
-    buckets.push(move removed)
-    for (old,revised) in rules {
-        let group: Vec<Edit> = Vec.new()
-        for i in 0..lines.len() {
-            let s = std.text.trim(lines[i])
-            if std.text.starts_with(s,"test ") { break }
-            if std.text.starts_with(s,"//") || std.text.starts_with(s,"while ") || std.text.contains(s,"black_box") { continue }
-            if std.text.contains(s,old) { candidate(mut group,i,lines[i],old,revised) }
-        }
-        buckets.push(move group)
-    }
-    for i in 0..lines.len() {
+    let edits: Vec<Edit> = Vec.new()
+    let i = 0u64
+    loop {
         let found = false
         for bucket in buckets {
             if i < bucket.len() {
@@ -75,8 +180,75 @@ fn candidates(lines: Vec<str>) -> Vec<Edit> {
             }
         }
         if !found { break }
+        i += 1
     }
     edits
+}
+
+/// Leaves out each term of a simple conjunction or disjunction.
+fn dropped(mut edits: Vec<Edit>, n: u64, line: str) {
+    let s = std.text.trim(line)
+    for join in [" && "," || "] {
+        if !std.text.contains(line,join) { continue }
+        let prefix = std.text.split(line,"if ")
+        let parts = if prefix.len() == 2 { std.text.split(prefix[1]," {") } else { std.text.split(s," {") }
+        let expr = parts[0]
+        let terms = std.text.split(expr,join)
+        let halves = std.text.split(line,expr)
+        if terms.len() < 2 || halves.len() != 2 { continue }
+        for drop in 0..terms.len() {
+            let kept = ""
+            for j in 0..terms.len() {
+                if j == drop { continue }
+                if kept != "" { kept.push(join) }
+                kept.push(terms[j])
+            }
+            edits.push(Edit { line: n, before: line.clone(), after: "${halves[0]}$kept${halves[1]}" })
+        }
+    }
+}
+
+/// Numbers as short ranges, such as 4, 11-13.
+fn ranges(xs: Vec<u64>) -> str {
+    let s = ""
+    let i = 0u64
+    while i < xs.len() {
+        let j = i
+        while j + 1 < xs.len() && xs[j+1] == xs[j] + 1 { j += 1 }
+        if s != "" { s.push(", ") }
+        s.push("${xs[i]}")
+        if j > i { s.push("-${xs[j]}") }
+        i = j + 1
+    }
+    s
+}
+
+fn unique(xs: Vec<u64>) -> Vec<u64> {
+    let sorted = xs.clone()
+    sorted.sort_u64()
+    let out: Vec<u64> = Vec.new()
+    for x in sorted { if out.len() == 0 || out[out.len()-1] != x { out.push(x) } }
+    out
+}
+
+/// Lines with something to run where no fault was tried, so a mistake there can go unseen.
+fn unchecked(lines: Vec<str>, tried: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    let skip = false
+    for i in 0..lines.len() {
+        let line = lines[i]
+        let s = std.text.trim(line)
+        for start in ["test ","struct ","enum ","pub struct ","pub enum "] { if std.text.starts_with(line,start) { skip = true } }
+        let inside = skip
+        if skip && line != "" && line.byte(0) != 32 && std.text.ends_with(s,"}") { skip = false }
+        if inside || s == "" || s == "} else {" || std.text.starts_with(s,"//") || std.text.starts_with(s,"@") || std.text.starts_with(s,"namespace ") { continue }
+        if std.text.ends_with(s,"{") && (std.text.starts_with(s,"fn ") || std.text.starts_with(s,"pub fn ")) { continue }
+        let wordless = for k in 0..s.len() { if wordy(s.byte(k)) { break false } } else { true }
+        if wordless { continue }
+        let found = for n in tried { if n == i { break true } } else { false }
+        if !found { out.push(i+1) }
+    }
+    out
 }
 
 fn variant(lines: Vec<str>, e: Edit) -> str {
@@ -93,7 +265,7 @@ fn changed(e: Edit) -> str {
 }
 
 fn inputs(work: str, dir: str, m: Manifest, suites: Vec<Suite>) -> str needs { std.sys.Fs } fails { std.sys.IoError, Stop } {
-    let fingerprint = "mutation-v3 ${m.sha256} ${m.seed} ${m.samples} ${m.tolerance}"
+    let fingerprint = "mutation-v4 ${m.sha256} ${m.seed} ${m.samples} ${m.tolerance}"
     fingerprint.push(std.json.encode(m.generators))
     fingerprint.push(std.json.encode(m.original))
     fingerprint.push(std.json.encode(m.build))
@@ -127,7 +299,9 @@ fn cache_folder(root: str, name: str) -> str needs { std.sys.Fs } fails { Stop, 
 }
 
 fn killed(path: str, m: Manifest, suite: Suite) -> bool needs { std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError, std.json.Bad } {
-    let output = try { batch(path,m.run,suite.input,true)? } catch {
+    // An edit can loop for ever. Ten times the port's own time is a difference, not a reason to stop.
+    let limit = suite.port_ms*10 + 5000
+    let output = try { batch(path,m.run,suite.input,true,if limit > 60000 { 60000 } else { limit })? } catch {
         Stop { why } => { if why == "mutant crashed" { return true }; fail Stop { why } },
         _ => ?
     }
@@ -144,10 +318,11 @@ fn record_score(mut score: Score, status: str, e: Edit, m: Manifest) fails { Sto
     let change = changed(e)
     if status == "noncompiling" {
         score.invalid += 1
-        score.details.push("\nnoncompiling $change")
+        score.refused_lines.push(e.line+1)
         return
     }
     score.ran += 1
+    score.tried.push(e.line)
     if status == "caught" { score.caught += 1; return }
     if status != "survived" { fail Stop { why: "corrupt mutation record" } }
     let key = digest(change)
@@ -231,6 +406,17 @@ fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>, sample: bool) ->
     let left = limit-score.ran-score.invalid
     let mode = if sample { "sample only, ${edits.len()-limit} skipped" } else { "full" }
     let reference = suites[0].reference_ms + suites[1].reference_ms
+    if score.invalid > 0 { score.details.push("\nNoncompiling edits at unit.blood lines ${ranges(unique(score.refused_lines))}") }
+    if !sample {
+        let missed = unchecked(lines,score.tried)
+        if missed.len() > 0 { score.details.push("\nNo fault tried at unit.blood lines ${ranges(missed)}. Check these by hand") }
+        let others = ""
+        for file in std.sys.Fs.list(dir)? {
+            let n = file.name
+            if std.text.ends_with(n,".blood") && n != "unit.blood" && n != "package.blood" { others.push(" $n") }
+        }
+        if others != "" { score.details.push("\nNo fault tried in files:$others") }
+    }
     let report = "$mode mutation score ${score.caught}/${score.ran}, ${score.invalid} noncompiling, ${score.cached} cached. ms original/recording $reference, builds ${score.builds/1000000}, mutant runs ${score.runs/1000000}${score.details}"
     if left > 0 { fail Stop { why: "mutation incomplete, $left left. $report" } }
     if score.ran == 0 || score.refused { fail Stop { why: "unfinished: $report" } }
@@ -238,13 +424,39 @@ fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>, sample: bool) ->
     "finished: $report"
 }
 
-test "operator mutations leave other lines intact" {
-    let lines: Vec<str> = ["    if x <= 8 && y > 1 { return true }","    a + b"]
-    let changes = candidates(lines)
-    let overlap: Vec<str> = ["    let k = 2.0 / (p.to_f64() + 1.0)"]
-    let matches = 0u64
-    for e in candidates(overlap) { if std.text.contains(e.after," + 2.0") { matches += 1 } }
-    assert matches == 1
-    assert changes.len() >= 3
-    assert std.text.contains(variant(lines,changes[0]),"if y > 1")
+test "a limit is tried on both sides" {
+    let lines: Vec<str> = ["    if sum >= 5000 { return 0 }","    if x <= 8 && y > 1 { return 7 }","    if a < 0 || 10 > b { return 1_000 }"]
+    let c = candidates(lines)
+    let all = "\n"
+    for e in c { all.push("${std.text.trim(e.after)}\n") }
+    for s in ["if sum > 5000 { return 0 }","if sum >= 4999 { return 0 }"] { assert std.text.contains(all,"\n$s\n") }
+    assert !std.text.contains(all,"5001")
+    for s in ["if x < 8 && y > 1 { return 7 }","if x <= 9 && y > 1 { return 7 }","if y > 1 { return 7 }","if x <= 8 && y > 2 { return 7 }"] { assert std.text.contains(all,"\n$s\n") }
+    for s in ["if a < -1 || 10 > b { return 1_000 }","if a < 0 || 9 > b { return 1_000 }","if a < 0 || 10 > b { return 999 }"] { assert std.text.contains(all,"\n$s\n") }
+}
+
+test "every operator on a line is tried and text is left alone" {
+    let lines: Vec<str> = ["    let t = a*299 + g*587 + b // 1 + 2","    let name = \"5 + 5\"","    let xs: Vec<Option<f64>> = Vec.new()","    let z = [0u64; 64]"]
+    let c = candidates(lines)
+    let all = "\n"
+    for e in c { all.push("${std.text.trim(e.after)}\n") }
+    for s in ["let t = a*299 - g*587 + b // 1 + 2","let t = a*299 + g*587 - b // 1 + 2","let t = a+299 + g*587 + b // 1 + 2","let t = a*300 + g*587 + b // 1 + 2","let z = [1u64; 64]"] { assert std.text.contains(all,"\n$s\n") }
+    for e in c { assert e.line == 0 || e.line == 3 && std.text.contains(e.after,"; 64]") }
+}
+
+test "code after a test is tried, wrappers and tests are not" {
+    let lines: Vec<str> = ["fn a(x: i64) -> i64 {","    x + 1","}","test \"t\" {","    assert a(1) == 2","}","@export(\"p\")","pub fn b(x: i64) -> i64 { a(x) + 3 }","fn c(x: i64) -> i64 { x * 4 }","fn d(x: i64) -> i64 { a(x) }"]
+    let tried: Vec<u64> = Vec.new()
+    for e in candidates(lines) { tried.push(e.line) }
+    for n in tried { assert n == 1 || n == 8 }
+    assert ranges(unchecked(lines,tried)) == "8, 10"
+    assert ranges([1,2,3,7]) == "1-3, 7"
+}
+
+test "numbers carry and borrow" {
+    for (old,up,want) in [("99",true,"100"),("10",false,"9"),("1_000",false,"999"),("0.5",true,"0.6"),("1.0",false,"0.9"),("9.9",true,"10.0")] {
+        let .Some(s) = bump(old,up) else { assert false; return }
+        assert s == want
+    }
+    assert bump("0",false) is .None
 }

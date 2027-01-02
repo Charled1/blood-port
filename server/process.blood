@@ -10,12 +10,12 @@ fn raw(s: str) -> std.bytes.Bytes {
 
 fn digest(s: str) -> str { std.enc.hex_32(std.crypto.sha256(raw(s).view_of())) }
 
-fn invoke(dir: str, argv: Vec<str>, input: str) -> str needs { std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError } {
+fn invoke(dir: str, argv: Vec<str>, input: str, limit_ms: u64 = 60000) -> str needs { std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError } {
     if argv.len() == 0 || argv[0] == "" { fail Stop { why: "missing manifest command" } }
     let cmd = std.sys.command(argv[0])
     for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i]) }
     cmd.cwd = dir.clone()
-    cmd.timeout_ns = 60000000000
+    cmd.timeout_ns = limit_ms*1000000
     if argv.len() > 1 && argv[1] == "build" {
         for arg in argv {
             if arg == "android-arm64" {
