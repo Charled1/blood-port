@@ -69,6 +69,47 @@ expect 2 stub error
 expect 3 invalid error
 expect 4 unsafe error
 
+echo '== an easy way out is refused'
+port same '' 1,6p
+port excuse 's/sum >= 5000/sum >= 4999/' 1p; changed excuse
+node - "$work" "$log" <<'JS'
+const fs = require('node:fs')
+const file = process.argv[2] + '/same/manifest.json'
+const m = JSON.parse(fs.readFileSync(file))
+const order = m.generators[0].fields.args.item.fields
+for (const k of ['price', 'count']) order[k].min = order[k].max = 5
+fs.writeFileSync(file, JSON.stringify(m))
+JS
+ask record "$(unit same)" fuzz "$(unit same)" record "$(unit excuse)" gate "$(unit excuse)"
+expect 2 'only 2 different inputs' error
+expect 4 unfinished error
+excuse() { # reason for every open edit
+    node - "$work/excuse/manifest.json" "$log" "$1" <<'JS'
+const fs = require('node:fs')
+const [file, log, reason] = process.argv.slice(2)
+const m = JSON.parse(fs.readFileSync(file))
+const ids = [...fs.readFileSync(log, 'utf8').matchAll(/id=([0-9a-f]{16})/g)]
+if (!ids.length) throw Error('no open edits in the report')
+m.equivalent = ids.map(x => ({ id: x[1], reason: 'same behaviour because ' + reason }))
+fs.writeFileSync(file, JSON.stringify(m))
+JS
+}
+excuse x
+ask gate "$(unit excuse)"
+expect 1 'says too little' error
+excuse 'this is a claim that only a person can judge'
+ask gate "$(unit excuse)"
+expect 1 'accepted on your word' ok
+expect 1 'only a person can judge' ok
+cat > "$source_root/bag.mjs" <<'JS'
+export const bag = x => new Map([['a', new Set([x])]])
+export const pattern = () => /x/
+JS
+bag() { printf '{"function":"%s","args":[%s]}\n' "$1" "$2" | node runner/node.mjs "$source_root/bag.mjs" 2>&1; }
+[[ $(bag bag 1) == '{"$map":[["a",{"$set":[1]}]]}' && $(bag bag 1) != "$(bag bag 2)" ]] || { echo 'A Map loses its content' >&2; exit 1; }
+if bag pattern 1 > "$log"; then echo 'A RegExp was written as JSON' >&2; exit 1; fi
+grep -q 'cannot write RegExp' "$log"
+
 echo '== reports are short and name the cause'
 port other 's/{ 1295 }/{ 1299 }/' 1,6p; changed other
 port gone '' 1,6p; sed -i 's/node\.mjs/gone.mjs/' "$work/gone/manifest.json"

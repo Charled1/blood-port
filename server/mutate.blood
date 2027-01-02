@@ -7,7 +7,7 @@ struct Suite { input: str, expected: str, version: str, reference_ms: u64, port_
 struct Survivor { line: u64, before: str, change: str, id: str }
 struct Score {
     ran: u64 = 0, caught: u64 = 0, refused: bool = false, details: str = "",
-    builds: u64 = 0, runs: u64 = 0, cached: u64 = 0, invalid: u64 = 0, refused_lines: Vec<u64> = [], tried: Vec<u64> = [], left: Vec<Survivor> = [], explained: Vec<u64> = []
+    builds: u64 = 0, runs: u64 = 0, cached: u64 = 0, invalid: u64 = 0, refused_lines: Vec<u64> = [], tried: Vec<u64> = [], left: Vec<Survivor> = [], explained: str = ""
 }
 
 /// True for each byte that is code, false inside quotes and comments.
@@ -350,6 +350,19 @@ fn killed(path: str, m: Manifest, suite: Suite) -> bool needs { std.sys.Process,
     false
 }
 
+/// An explanation that says something: six different words after the fixed beginning. Whether it is true
+/// is for a person to judge, so the report repeats it.
+fn explains(reason: str) -> bool {
+    let start = "same behaviour because "
+    if !std.text.starts_with(reason,start) { return false }
+    let seen: Vec<str> = Vec.new()
+    for word in std.text.split(reason[start.len()..reason.len()].clone()," ") {
+        let w = std.text.ascii_lower_str(std.text.trim(word))
+        if w != "" && !seen.contains(w) { seen.push(w.clone()) }
+    }
+    seen.len() >= 6
+}
+
 fn record_score(mut score: Score, status: str, e: Edit, m: Manifest) fails { Stop } {
     let change = changed(e)
     if status == "noncompiling" {
@@ -363,13 +376,16 @@ fn record_score(mut score: Score, status: str, e: Edit, m: Manifest) fails { Sto
     if status != "survived" { fail Stop { why: "corrupt mutation record" } }
     let key = digest(change)
     let reason = ""
+    let thin = false
     for item in m.equivalent {
-        if item.id.len() >= 16 && std.text.starts_with(key,item.id) && std.text.starts_with(item.reason,"same behaviour because ") && std.text.trim(item.reason).len() > 23 { reason = item.reason.clone() }
+        if item.id.len() >= 16 && std.text.starts_with(key,item.id) {
+            if explains(item.reason) { reason = item.reason.clone() } else { thin = true }
+        }
     }
     if reason == "" {
         score.refused = true
-        score.left.push(Survivor { line: e.line+1, before: std.text.trim(e.before), change: essence(e), id: key[0..16].clone() })
-    } else { score.explained.push(e.line+1) }
+        score.left.push(Survivor { line: e.line+1, before: std.text.trim(e.before), change: "${essence(e)}${if thin { " (its reason in equivalent says too little)" } else { "" }}", id: key[0..16].clone() })
+    } else { score.explained.push("\nline ${e.line+1}: ${clip(essence(e),160)}, ${clip(reason,300)}") }
 }
 
 fn build_wave(dir: str, temp: str, cache: str, m: Manifest, lines: Vec<str>, edits: Vec<Edit>, suites: Vec<Suite>, deadline: u64, mut score: Score) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
@@ -443,7 +459,7 @@ fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>, sample: bool) ->
     std.sys.Fs.remove_tree(temp)?
     let left = limit-score.ran-score.invalid
     if score.left.len() > 0 { score.details.push("\nNo case notices these edits. Add a case for each, or explain it in equivalent:${survivors(score.left)}") }
-    if score.explained.len() > 0 { score.details.push("\nExplained at lines ${ranges(unique(score.explained))}") }
+    if score.explained != "" { score.details.push("\nNo case notices these, accepted on your word:${score.explained}") }
     if score.invalid > 0 { score.details.push("\n${score.invalid} did not compile, at lines ${ranges(unique(score.refused_lines))}") }
     if !sample {
         let missed = unchecked(lines,score.tried)
@@ -507,4 +523,9 @@ test "a survivor shows only what changed" {
     assert std.text.contains(essence(d),"->")
     let s: Vec<Survivor> = [Survivor { line: 3, before: "b", change: "x -> y", id: "2" },Survivor { line: 1, before: "a", change: "p -> q", id: "1" },Survivor { line: 3, before: "b", change: "x -> z", id: "3" }]
     assert survivors(s) == "\nline 1: a\n  p -> q id=1\nline 3: b\n  x -> y id=2\n  x -> z id=3"
+}
+
+test "a reason has to say something" {
+    assert explains("same behaviour because the next loop overwrites every element first.")
+    for s in ["same behaviour because x","same behaviour because x x x x x x x x","same behaviour because it is","it changes nothing that any caller sees"] { assert !explains(s) }
 }
