@@ -134,6 +134,36 @@ bag() { printf '{"function":"%s","args":[%s]}\n' "$1" "$2" | node runner/node.mj
 if bag pattern 1 > "$log"; then echo 'A RegExp was written as JSON' >&2; exit 1; fi
 grep -q 'cannot write RegExp' "$log"
 
+echo '== the original must run the named source'
+port stale '' 1,6p
+ask record "$(unit stale)" compare "$(unit stale)"
+expect 1 Recorded ok
+expect 2 '0 differences' ok
+cp -r "$work/stale" "$work/wrapped"
+cp "$source_root/shipping.mjs" "$work/copy.mjs"
+sed -i 's|../../source/shipping.mjs|../copy.mjs|' "$work/stale/manifest.json"
+ask record "$(unit stale)" compare "$(unit stale)"
+expect 2 '0 differences' ok
+echo '// an older copy' >> "$work/copy.mjs"
+ask compare "$(unit stale)" record "$(unit stale)"
+expect 1 'does not run shipping.mjs' error
+expect 2 'does not run shipping.mjs' error
+# A runner that loads the source itself: accepted with the source as one more argument, but named in the report.
+echo "import '../../runner/node.mjs'" > "$work/own.mjs"
+node - "$work/wrapped/manifest.json" <<'JS'
+const fs = require('node:fs')
+const m = JSON.parse(fs.readFileSync(process.argv[2]))
+m.original = ['node', '--no-warnings', '../own.mjs', '../../source/shipping.mjs']
+fs.writeFileSync(process.argv[2], JSON.stringify(m))
+JS
+ask record "$(unit wrapped)" gate "$(unit wrapped)"
+expect 2 'finished: full mutation score' ok
+expect 2 'Check its runner by hand' ok
+echo '// changed' >> "$work/own.mjs"
+ask compare "$(unit wrapped)" record "$(unit wrapped)" compare "$(unit wrapped)"
+expect 1 'program of the original changed' error
+expect 3 '0 differences' ok
+
 echo '== texts are varied enough to show a slip'
 cat > "$source_root/notes.mjs" <<'JS'
 export const plain = text => text.replace(/#[^\n]*/g, '')

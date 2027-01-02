@@ -43,11 +43,12 @@ fn answer(work: str, src: str, call: mcp.Tool.Call, mut prefix: str) -> str need
     if m.tolerance != 0.0 { prefix.push("absolute tolerance=${m.tolerance} | ") }
     let hash = digest(read(checked(src,m.source)?)?)
     let suites: Vec<Suite> = Vec.new()
-    let result = verify(dir,m,hash,call.name,mut suites)?
+    let result = verify(work,dir,m,hash,call.name,mut suites)?
     if call.name == "gate" || call.name == "mutation" {
-        let extra = verify(dir,m,hash,"fuzz",mut suites)?
+        let extra = verify(work,dir,m,hash,"fuzz",mut suites)?
         let score = mutate(work,dir,m,suites,call.name == "mutation")?
-        return "$result. Fuzz: $extra. $score"
+        let open = origin(m,hash,program(work,dir,m)?)?
+        return "$result. Fuzz: $extra. $score$open"
     }
     result
 }
