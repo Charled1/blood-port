@@ -110,6 +110,46 @@ bag() { printf '{"function":"%s","args":[%s]}\n' "$1" "$2" | node runner/node.mj
 if bag pattern 1 > "$log"; then echo 'A RegExp was written as JSON' >&2; exit 1; fi
 grep -q 'cannot write RegExp' "$log"
 
+echo '== texts are varied enough to show a slip'
+cat > "$source_root/notes.mjs" <<'JS'
+export const plain = text => text.replace(/#[^\n]*/g, '')
+JS
+for name in notes slip; do # the slip also drops the line break after a remark
+    ask new_port '{"unit":"'$name'","source":"notes.mjs","functions":["plain"],"types":"text -> text"}'
+    expect 1 Created ok
+    echo '{"function":"plain","args":["milk # fresh"]}' > "$work/$name/cases.jsonl"
+    node - "$work/$name" <<'JS'
+const fs = require('node:fs')
+const unit = process.argv[2]
+const m = JSON.parse(fs.readFileSync(unit + '/manifest.json'))
+m.original = ['node', '../../../runner/node.mjs', '../../source/notes.mjs']
+const text = { type: 'string', parts: ['a', ' ', '#', '\n'], maxLength: 8 }
+m.generators = [{ function: 'plain', fields: { args: { type: 'list', minLength: 1, maxLength: 1, item: text } } }]
+fs.writeFileSync(unit + '/manifest.json', JSON.stringify(m))
+const code = fs.readFileSync(unit + '/unit.blood', 'utf8')
+fs.writeFileSync(unit + '/unit.blood', code.replace(/fn handle_plain[^]*?\n}\n/, `fn handle_plain(input: std.json.Value) -> std.json.Value {
+    let .Some(args) = input.get_view("args") else { return .Null }
+    let .Some(first) = args.at_view(0) else { return .Null }
+    let out = std.bytes.Bytes.new()
+    let remark = false
+    for c in std.bytes.of_str(first.as_str().unwrap_or("")) {
+        if c == '#' { remark = true }
+        if c == '\\n' { ${unit.endsWith('slip') ? 'if remark { remark = false; continue }' : 'remark = false'} }
+        if !remark { out.push_byte(c) }
+    }
+    .Str(out.into_str_lossy())
+}
+`))
+JS
+done
+cp -r "$work/notes" "$work/few"; sed -i 's/"parts":\[[^]]*]/"parts":["a"]/' "$work/few/manifest.json"
+ask record "$(unit notes)" compare "$(unit notes)" fuzz "$(unit notes)" \
+    record "$(unit slip)" compare "$(unit slip)" fuzz "$(unit slip)" record "$(unit few)" fuzz "$(unit few)"
+for id in 2 5; do expect $id '1 cases, 0 differences' ok; done
+expect 3 '3000 cases, 0 differences' ok
+expect 6 differ error
+expect 8 'only 9 different texts' error
+
 echo '== reports are short and name the cause'
 port other 's/{ 1295 }/{ 1299 }/' 1,6p; changed other
 port gone '' 1,6p; sed -i 's/node\.mjs/gone.mjs/' "$work/gone/manifest.json"
