@@ -166,6 +166,31 @@ fn vet_fields(v: std.json.Value, place: str) fails { Stop } {
     for i in 0..keys.len() { vet(values[i],"$place.${keys[i]}")? }
 }
 
+/// Settings that can give one value only, so the cases never vary them.
+fn frozen(v: std.json.Value, place: str, mut out: Vec<str>) {
+    let kind = label(v,"type")
+    if kind == "int" || kind == "f64" {
+        let a = get(v,"min").as_f64().unwrap_or(0.0)
+        let b = get(v,"max").as_f64().unwrap_or(if kind == "int" { 255.0 } else { 1.0 })
+        if a == b { out.push(place.clone()) }
+    }
+    if kind == "choice" {
+        let choices = get(v,"values")
+        let varied = false
+        for i in 1..choices.len() {
+            if choices.at_view(0) is .Some(a) && choices.at_view(i) is .Some(b) && a.encode() != b.encode() { varied = true }
+        }
+        if !varied { out.push(place.clone()) }
+    }
+    if get(v,"maxLength").as_u64().unwrap_or(64) == 0 { return }
+    if kind == "list" || kind == "nullable" { frozen(get(v,"item"),"$place.item",mut out) }
+    if kind == "object" { frozen_fields(get(v,"fields"),place,mut out) }
+}
+
+fn frozen_fields(v: std.json.Value, place: str, mut out: Vec<str>) {
+    if v is .Object { keys, values } { for i in 0..keys.len() { frozen(values[i],"$place.${keys[i]}",mut out) } }
+}
+
 fn fuzz(m: Manifest, mut report: str) -> str fails { Stop } {
     if m.samples < 300 || m.samples > 3000 || m.seed == 0 || m.seed >= 2147483647 { fail Stop { why: "require 300..3000 samples and seed 1..2147483646" } }
     let r = Stream { state: m.seed, index: 0, budget: 0 }
@@ -178,17 +203,26 @@ fn fuzz(m: Manifest, mut report: str) -> str fails { Stop } {
             hits += 1
             if !g.fields.is_object() || g.fields.len() == 0 { fail Stop { why: "empty generator for $name" } }
             vet_fields(g.fields,name)?
+            let fixed: Vec<str> = Vec.new()
+            frozen_fields(g.fields,name,mut fixed)
+            let seen: Set<str> = Set.new()
             for i in 0..m.samples {
                 r.index = i
                 r.budget = 20000
                 let row = fields(g.fields,name,mut r,0)?
-                input.push(row.encode())
+                let text = row.encode()
+                input.push(text)
+                if seen.len() < 30 { let _ = seen.insert(move text) }
                 input.push("\n")
                 if input.len() > 67108864 { fail Stop { why: "generated input exceeds 64 MiB" } }
             }
+            // A function of two flags has four inputs, and that is fine. Few inputs because a setting stands still is not.
+            if seen.len() < 30 && fixed.len() > 0 { fail Stop { why: "the ${m.samples} cases for $name hold only ${seen.len()} different inputs, because ${fixed[0]} always has the same value. Widen it" } }
+            report.push(" $name=${m.samples}")
+            if seen.len() < 30 { report.push(" (${seen.len()} different)") }
+            if fixed.len() > 0 { report.push(" (never varied: ${std.text.join(fixed,", ")})") }
         }
         if hits != 1 { fail Stop { why: "require exactly one generator for $name" } }
-        report.push(" $name=${m.samples}")
     }
     input
 }
@@ -230,4 +264,11 @@ test "a misspelt generator setting is refused" {
         let said = try { vet_fields(std.json.Value.parse(text)?,"f")?; "" } catch { Stop { why } => why, std.json.Bad { .. } => "bad" }
         assert said == want
     }
+}
+
+test "a setting that stands still is found" {
+    let spec = std.json.Value.parse(r#"{"a":{"type":"int","min":3,"max":3},"b":{"type":"list","item":{"type":"choice","values":["x","x"]}},"c":{"type":"object","fields":{"d":{"type":"f64"},"e":{"type":"choice","values":[1,2]}}},"g":{"type":"list","maxLength":0,"item":{"type":"int","max":0}}}"#)?
+    let out: Vec<str> = Vec.new()
+    frozen_fields(spec,"f",mut out)
+    assert std.text.join(out," ") == "f.a f.b.item"
 }
