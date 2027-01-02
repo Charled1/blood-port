@@ -61,6 +61,18 @@ ask record "$(unit loop)" gate "$(unit loop)"
 expect 1 Recorded ok
 expect 2 'finished: full mutation score' ok
 
+echo '== a new case keeps earlier results, a lost case does not'
+port grow '' 1p
+ask record "$(unit grow)" gate "$(unit grow)"
+expect 2 unfinished error
+sed -n 2p demo/work/shipping/cases.jsonl >> "$work/grow/cases.jsonl"
+ask record "$(unit grow)" gate "$(unit grow)"
+expect 2 'finished: full mutation score' ok
+if grep -q ' 0 cached' "$log"; then echo 'A new case threw away every result' >&2; exit 1; fi
+sed -i 1d "$work/grow/cases.jsonl"
+ask record "$(unit grow)" gate "$(unit grow)"
+expect 2 unfinished error
+
 echo '== unsafe and unfinished work is refused'
 ask new_port '{"unit":"draft","source":"shipping.mjs","functions":["shipping"],"types":"object"}' \
     gate '{"unit":"draft"}' record '{"unit":"../shipping"}' survey '{"path":"../work"}'

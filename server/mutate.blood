@@ -7,7 +7,7 @@ struct Suite { input: str, expected: str, version: str, reference_ms: u64, port_
 struct Survivor { line: u64, before: str, change: str, id: str }
 struct Score {
     ran: u64 = 0, caught: u64 = 0, refused: bool = false, details: str = "",
-    builds: u64 = 0, runs: u64 = 0, cached: u64 = 0, invalid: u64 = 0, refused_lines: Vec<u64> = [], tried: Vec<u64> = [], left: Vec<Survivor> = [], explained: str = ""
+    cached: u64 = 0, invalid: u64 = 0, refused_lines: Vec<u64> = [], tried: Vec<u64> = [], left: Vec<Survivor> = [], explained: str = ""
 }
 
 /// True for each byte that is code, false inside quotes and comments.
@@ -300,16 +300,57 @@ fn survivors(all: Vec<Survivor>) -> str {
     out
 }
 
+/// What one case asks and expects. A caught edit remembers the case that caught it.
+fn case_mark(input: str, expected: str) -> str { digest("$input\n$expected") }
+
+/// The whole of a suite so far. It still holds after more cases are added at the end.
+fn suite_mark(s: Suite, input: u64, expected: u64) -> str {
+    "$input $expected ${digest("${digest(s.input[0..input].clone())} ${digest(s.expected[0..expected].clone())}")}"
+}
+
+/// What the present cases look like, to tell which earlier results still hold.
+struct Evidence { all: str, cases: Set<str>, wholes: Map<str,bool> }
+
+fn evidence(suites: Vec<Suite>) -> Evidence {
+    let all = ""
+    let cases: Set<str> = Set.new()
+    for s in suites {
+        all.push("${digest(s.input)} ${digest(s.expected)} ")
+        let a = std.text.lines(s.input)
+        let b = std.text.lines(s.expected)
+        if a.len() == b.len() { for i in 0..a.len() { let _ = cases.insert(case_mark(a[i],b[i])) } }
+    }
+    Evidence { all: digest(all), cases: move cases, wholes: Map.new() }
+}
+
+/// The status a saved result still stands for, or nothing when the edit has to be tried again.
+/// An edit stays caught while the case that caught it is there. One that got through is tried again after any change.
+fn still(saved: str, suites: Vec<Suite>, mut e: Evidence) -> str {
+    if saved == "noncompiling" { return "noncompiling" }
+    if std.text.starts_with(saved,"survived ") { return if saved == "survived ${e.all}" { "survived" } else { "" } }
+    if std.text.starts_with(saved,"caught by case ") { return if e.cases.contains(saved[15..saved.len()].clone()) { "caught" } else { "" } }
+    if !std.text.starts_with(saved,"caught by suite ") { return "" }
+    if e.wholes.lookup(saved) is .Some(known) { return if known { "caught" } else { "" } }
+    let parts = std.text.split(saved," ")
+    let holds = false
+    if parts.len() == 6 {
+        let a = std.text.parse_u64(parts[3]) ?? 0
+        let b = std.text.parse_u64(parts[4]) ?? 0
+        for s in suites {
+            if a > 0 && a <= s.input.len() && b <= s.expected.len() && s.input.is_char_boundary(a) && s.expected.is_char_boundary(b) && saved == "caught by suite ${suite_mark(s,a,b)}" { holds = true }
+        }
+    }
+    let _ = e.wholes.insert(saved.clone(),holds)
+    if holds { "caught" } else { "" }
+}
+
 fn inputs(work: str, dir: str, m: Manifest, suites: Vec<Suite>) -> str needs { std.sys.Fs } fails { std.sys.IoError, Stop } {
-    let fingerprint = "mutation-v4 ${m.sha256} ${m.seed} ${m.samples} ${m.tolerance}"
-    fingerprint.push(std.json.encode(m.generators))
+    let fingerprint = "mutation-v5 ${m.sha256} ${m.tolerance}"
     fingerprint.push(std.json.encode(m.original))
     fingerprint.push(std.json.encode(m.build))
     fingerprint.push(std.json.encode(m.run))
     for s in suites {
         fingerprint.push(s.version)
-        fingerprint.push(digest(s.input))
-        fingerprint.push(digest(s.expected))
     }
     for file in std.sys.Fs.list(dir)? {
         let n = file.name
@@ -334,20 +375,41 @@ fn cache_folder(root: str, name: str) -> str needs { std.sys.Fs } fails { Stop, 
     p
 }
 
-fn killed(path: str, m: Manifest, suite: Suite) -> bool needs { std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError, std.json.Bad } {
+/// How a suite catches an edit, or nothing when every answer is the same.
+fn killed(path: str, m: Manifest, suite: Suite) -> str needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     // An edit can loop for ever. Ten times the port's own time is a difference, not a reason to stop.
     let limit = suite.port_ms*10 + 5000
-    let output = try { batch(path,m.run,suite.input,true,if limit > 60000 { 60000 } else { limit })? } catch {
-        Stop { why } => { if why == "mutant crashed" { return true }; fail Stop { why } },
-        _ => ?
-    }
-    let actual = std.text.lines(output)
+    let whole = "caught by suite ${suite_mark(suite,suite.input.len(),suite.expected.len())}"
+    let asked = std.text.lines(suite.input)
     let expected = std.text.lines(suite.expected)
-    if actual.len() != expected.len() { return true }
-    for i in 0..actual.len() {
-        if actual[i] != expected[i] && !equal(std.json.Value.parse(actual[i])?,std.json.Value.parse(expected[i])?,m.tolerance) { return true }
+    let at = 0u64
+    while at < asked.len() {
+        let chunk = ""
+        let end = at
+        while end < asked.len() && (end == at || chunk.len()+asked[end].len() < 3145728) { chunk.push(asked[end]); chunk.push("\n"); end += 1 }
+        let cmd = std.sys.command(m.run[0])
+        for i in 1..m.run.len() { std.sys.arg(mut cmd,m.run[i]) }
+        cmd.cwd = path.clone()
+        cmd.timeout_ns = if limit > 60000 { 60000000000u64 } else { limit*1000000 }
+        // A crash, a run without end and a missing line are all differences. A quick failure is run once more:
+        // a machine short of memory can stop a sound program, and the result would stay in the cache.
+        let started = std.sys.Clock.now()
+        let output = try { exchange(cmd,chunk)? } catch {
+            Stop { .. } => {
+                if std.sys.Clock.now()-started > cmd.timeout_ns/2 { return whole }
+                try { exchange(cmd,chunk)? } catch { Stop { .. } => { return whole }, _ => ? }
+            },
+            _ => ?
+        }
+        let actual = std.text.lines(output)
+        if actual.len() != end-at { return whole }
+        for i in at..end {
+            let same = actual[i-at] == expected[i] || try { equal(std.json.Value.parse(actual[i-at])?,std.json.Value.parse(expected[i])?,m.tolerance) } catch { std.json.Bad { .. } => false }
+            if !same { return "caught by case ${case_mark(asked[i],expected[i])}" }
+        }
+        at = end
     }
-    false
+    ""
 }
 
 /// An explanation that says something: six different words after the fixed beginning. Whether it is true
@@ -388,48 +450,55 @@ fn record_score(mut score: Score, status: str, e: Edit, m: Manifest) fails { Sto
     } else { score.explained.push("\nline ${e.line+1}: ${clip(essence(e),160)}, ${clip(reason,300)}") }
 }
 
-fn build_wave(dir: str, temp: str, cache: str, m: Manifest, lines: Vec<str>, edits: Vec<Edit>, suites: Vec<Suite>, deadline: u64, mut score: Score) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
-    let commands: Vec<std.sys.Command> = Vec.new()
-    for i in 0..edits.len() {
-        let path = "$temp/m$i"
-        if !std.sys.Fs.exists(path)? {
-            std.sys.Fs.create_dir(path)?
-            for entry in std.sys.Fs.list(dir)? {
-                let n = entry.name
-                if !safe(n) || !(entry.kind is .File) || n == "unit.blood" { continue }
-                if std.text.ends_with(n,".blood") || n == "package.lock" { save("$path/$n",read("$dir/$n")?)? }
-            }
+/// Builds and runs one edit in its own folder and saves what became of it. Saves nothing when time is up.
+fn attempt(dir: str, path: str, cache: str, m: Manifest, lines: Vec<str>, e: Edit, suites: Vec<Suite>, all: str, deadline: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Stop, std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? {
+        std.sys.Fs.create_dir(path)?
+        for entry in std.sys.Fs.list(dir)? {
+            let n = entry.name
+            if !safe(n) || !(entry.kind is .File) || n == "unit.blood" { continue }
+            if std.text.ends_with(n,".blood") || n == "package.lock" { save("$path/$n",read("$dir/$n")?)? }
         }
-        save("$path/unit.blood",variant(lines,edits[i]))?
-        let cmd = std.sys.command(m.build[0])
-        for j in 1..m.build.len() { std.sys.arg(mut cmd,m.build[j]) }
-        cmd.cwd = path.clone()
-        cmd.stdout = .Null
-        cmd.stderr = .Null
-        let now = std.sys.Clock.now()
-        if now >= deadline { return }
-        cmd.timeout_ns = if deadline-now < 60000000000 { deadline-now } else { 60000000000u64 }
-        commands.push(move cmd)
     }
-    let start = std.sys.Clock.now()
-    let builds = std.sys.run_batch(commands,4)?
-    let built = std.sys.Clock.now()
-    score.builds += built-start
-    for i in 0..edits.len() {
-        if builds[i].timed_out || std.sys.Clock.now() >= deadline { continue }
-        let e = edits[i]
-        let status = if !(builds[i].status is .Code(0)) { "noncompiling" } else {
-            let caught = for suite in suites { if killed("$temp/m$i",m,suite)? { break true } } else { false }
-            if caught { "caught" } else { "survived" }
-        }
-        let id = digest(changed(e))
-        save("$cache/$id",status)?
-        record_score(mut score,status,e,m)?
+    save("$path/unit.blood",variant(lines,e))?
+    let cmd = std.sys.command(m.build[0])
+    for j in 1..m.build.len() { std.sys.arg(mut cmd,m.build[j]) }
+    cmd.cwd = path.clone()
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    let now = std.sys.Clock.now()
+    if now >= deadline { return }
+    cmd.timeout_ns = if deadline-now < 60000000000 { deadline-now } else { 60000000000u64 }
+    let built = std.sys.Process.run_status(cmd)?
+    if built.timed_out || std.sys.Clock.now() >= deadline { return }
+    let status = if !(built.status is .Code(0)) { "noncompiling" } else {
+        let how = for suite in suites { let found = killed(path,m,suite)?; if found != "" { break found } } else { "" }
+        if how != "" { how } else { "survived $all" }
     }
-    score.runs += std.sys.Clock.now()-built
+    save("$cache/${digest(changed(e))}",status)?
 }
 
-fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>, sample: bool) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Stop, std.sys.IoError, std.json.Bad } {
+/// Works through the edits in four folders at once, each taking the next edit as soon as it is free,
+/// so one that loops for ever holds up one folder only.
+fn attempt_all(dir: str, temp: str, cache: str, m: Manifest, lines: Vec<str>, todo: Vec<Edit>, suites: Vec<Suite>, all: str, deadline: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { Stop } {
+    let taken = std.sync.Atomic.new<u64>(0)
+    let folders: Vec<u64> = [0,1,2,3]
+    let faults = std.tasks.par_map(folders.view_of(),|k: u64| -> str {
+        while true {
+            let i = taken.fetch_add(1,.Relaxed)
+            if i >= todo.len() || std.sys.Clock.now() >= deadline { break }
+            let why = try { attempt(dir,"$temp/m$k",cache,m,lines,todo[i],suites,all,deadline)?; "" } catch {
+                Stop { why } => why,
+                std.sys.IoError { path, kind, .. } => "I/O $kind $path",
+            }
+            if why != "" { taken.store(todo.len(),.Relaxed); return why }
+        }
+        ""
+    })
+    for why in faults { if why != "" { fail Stop { why: why.clone() } } }
+}
+
+fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>, sample: bool) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { Stop, std.sys.IoError } {
     let started = std.sys.Clock.now()
     let lines = std.text.lines(read("$dir/unit.blood")?)
     let edits = candidates(lines)
@@ -438,24 +507,24 @@ fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>, sample: bool) ->
     let deadline = started + m.mutation_seconds*1000000000
     let score = Score {}
     let cache = cache_folder(cache_folder(work,".mutation-cache")?,inputs(work,dir,m,suites)?)?
+    let now = evidence(suites)
     let todo: Vec<Edit> = Vec.new()
     for i in 0..limit {
         let id = digest(changed(edits[i]))
-        if std.sys.Fs.exists("$cache/$id")? {
-            record_score(mut score,read("$cache/$id")?,edits[i],m)?
+        let status = if std.sys.Fs.exists("$cache/$id")? { still(read("$cache/$id")?,suites,mut now) } else { "" }
+        if status != "" {
+            record_score(mut score,status,edits[i],m)?
             score.cached += 1
         } else { todo.push(edits[i].clone()) }
     }
     let temp = "$work/.mutations_$started"
     std.sys.Fs.create_dir(temp)?
-    try {
-        let pos = 0u64
-        while pos < todo.len() && std.sys.Clock.now() < deadline {
-            let group: Vec<Edit> = Vec.new()
-            while pos < todo.len() && group.len() < 4 { group.push(todo[pos].clone()); pos += 1 }
-            build_wave(dir,temp,cache,m,lines,group,suites,deadline,mut score)?
-        }
-    } catch { failure => { std.sys.Fs.remove_tree(temp)?; fail failure } }
+    try { attempt_all(dir,temp,cache,m,lines,todo,suites,now.all,deadline)? } catch { failure => { std.sys.Fs.remove_tree(temp)?; fail failure } }
+    for e in todo {
+        let id = digest(changed(e))
+        let status = if std.sys.Fs.exists("$cache/$id")? { still(read("$cache/$id")?,suites,mut now) } else { "" }
+        if status != "" { record_score(mut score,status,e,m)? }
+    }
     std.sys.Fs.remove_tree(temp)?
     let left = limit-score.ran-score.invalid
     if score.left.len() > 0 { score.details.push("\nNo case notices these edits. Add a case for each, or explain it in equivalent:${survivors(score.left)}") }
@@ -477,6 +546,24 @@ fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>, sample: bool) ->
     if score.ran == 0 || score.refused { fail Stop { why: "unfinished: $report" } }
     if sample { return report }
     "finished: $report"
+}
+
+test "a caught edit stays caught while its case is there" {
+    let old: Vec<Suite> = [Suite { input: "a\nb\n", expected: "1\n2\n", version: "", reference_ms: 0, port_ms: 0 }]
+    let more: Vec<Suite> = [Suite { input: "a\nb\nc\n", expected: "1\n2\n3\n", version: "", reference_ms: 0, port_ms: 0 }]
+    let other: Vec<Suite> = [Suite { input: "a\nc\n", expected: "9\n3\n", version: "", reference_ms: 0, port_ms: 0 }]
+    let before = evidence(old)
+    let by_case = "caught by case ${case_mark("a","1")}"
+    let by_all = "caught by suite ${suite_mark(old[0],4,4)}"
+    let through = "survived ${before.all}"
+    for (suites,first,whole,open) in [(old,"caught","caught","survived"),(more,"caught","caught",""),(other,"","","")] {
+        let e = evidence(suites)
+        assert still(by_case,suites,mut e) == first
+        assert still(by_all,suites,mut e) == whole
+        assert still(through,suites,mut e) == open
+        assert still("noncompiling",suites,mut e) == "noncompiling"
+        assert still("caught",suites,mut e) == ""
+    }
 }
 
 test "a limit is tried on both sides" {
