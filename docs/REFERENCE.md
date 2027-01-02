@@ -4,6 +4,8 @@ How to start is in the [README](../README.md). This page has the details.
 
 ## The three larger examples
 
+These scripts run on Windows only. `scripts/quick-check.sh` covers the rest without Clavent.
+
 They check Blood versions of code from the open-source Android app [Clavent](https://github.com/Charled1/Clavent), and need a checkout of it that has been built once (`./gradlew :futures:compileDebugKotlin :tools:compileDebugKotlin`), JDK 21 and Node. Its source is not copied into this repository. Set CLAVENT to the checkout and JAVA_HOME to the JDK. Gson 2.11.0 and Kotlin stdlib 2.3.21 are taken from the Gradle cache. If the source file has changed since the ports were made, the gate refuses, as it should. If rustc is present, set RUST_TOOLCHAIN to a toolchain that works on your machine.
 
 ```bash
@@ -76,4 +78,4 @@ Process timings include startup, transport and JSON. One discarded pass precedes
 
 Use only trusted, offline workspaces, tools and originals. The server has Env, Fs, Process, Clock and Stdio capabilities and no Net capability. It rejects traversal, alternate streams and links in tool paths. It never accepts a command in an MCP call. Manifest programs, native code, the compiler and descendants execute with your OS privileges. Blood capabilities do not sandbox them or enforce network or filesystem isolation on external executables. Use OS isolation for untrusted code. Avoid concurrent edits and filesystem aliases. Source hashing covers the named file, not dependencies or compiled bytecode. Review and refresh those separately.
 
-The per-command timeout is 60 seconds, with a 45-second inner Clang limit. Windows process groups use kill-on-close jobs. Compiler capture is capped at 256 KiB. Runners discard stderr and reject stdout over 4 MiB. Input files, generated corpora and serialized recordings have a 64 MiB limit each. The server splits runner input on line boundaries at 3 MiB, allowing an individual case up to 4 MiB including its newline. Benchmark headers also occupy space. The server handles calls sequentially. Blood is pre-alpha. Only the Windows host and cross-build path above have been exercised.
+The per-command timeout is 60 seconds, with a 45-second inner Clang limit. Windows process groups use kill-on-close jobs. Compiler capture is capped at 256 KiB. Runners discard stderr and reject stdout over 4 MiB. Input files, generated corpora and serialized recordings have a 64 MiB limit each. The server splits runner input on line boundaries at 3 MiB, allowing an individual case up to 4 MiB including its newline. Benchmark headers also occupy space. The server handles calls sequentially. Blood is pre-alpha. The server runs on Windows and x86-64 Linux. Only the Windows host has built Android libraries.
