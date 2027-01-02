@@ -26,6 +26,24 @@ fn equal(a: std.json.Value, b: std.json.Value, tol: f64) -> bool {
     a.encode() == b.encode()
 }
 
+/// Where two answers first part, such as `at $.hist[3] expected 1.5 actual 1.6`.
+fn parting(a: std.json.Value, b: std.json.Value, tol: f64, path: str) -> str {
+    if a is .List(xs) && b is .List(ys) {
+        if xs.len() != ys.len() { return "at $path expected ${xs.len()} items actual ${ys.len()}" }
+        for i in 0..xs.len() { if !equal(xs[i],ys[i],tol) { return parting(xs[i],ys[i],tol,"${path}[$i]") } }
+    }
+    if a is .Object { keys, values } && b is .Object { keys: others, .. } {
+        for i in 0..keys.len() {
+            let .Some(v) = b.get_view(keys[i]) else { return "at $path.${keys[i]} expected ${clip(values[i].encode(),160)} actual nothing" }
+            if !equal(values[i],v,tol) { return parting(values[i],v.to_owned(),tol,"$path.${keys[i]}") }
+        }
+        for j in 0..others.len() { let k = others[j]
+            if a.get_view(k) is .None { return "at $path.$k expected nothing actual ${clip(b.encode(),160)}" } }
+    }
+    let place = if path == r"$" { "" } else { "at $path " }
+    "${place}expected ${clip(a.encode(),160)} actual ${clip(b.encode(),160)}"
+}
+
 test "nested answers preserve signed zero, Unicode, exceptional tags and nulls" {
     let a = std.json.Value.parse(r#"["NaN","Infinity","-Infinity","İş😀",null,[],-0.0]"#)?
     assert equal(a, std.json.Value.parse(a.encode())?, 0.0)
@@ -36,3 +54,13 @@ test "nested answers preserve signed zero, Unicode, exceptional tags and nulls" 
     assert equal(std.json.Value.parse("0.125")?, std.json.Value.parse("0.126")?, 0.002)
 }
 
+
+test "a difference is named by its place" {
+    let a = std.json.Value.parse(r#"{"x":[1,{"y":2}],"z":3}"#)?
+    let b = std.json.Value.parse(r#"{"x":[1,{"y":4}],"z":3}"#)?
+    assert parting(a,b,0.0,r"$") == r"at $.x[1].y expected 2 actual 4"
+    assert parting(a,std.json.Value.parse(r#"{"x":[1],"z":3}"#)?,0.0,r"$") == r"at $.x expected 2 items actual 1"
+    assert parting(a,std.json.Value.parse(r#"{"x":[1,{"y":2}]}"#)?,0.0,r"$") == r"at $.z expected 3 actual nothing"
+    assert parting(std.json.Value.parse("1")?,std.json.Value.parse("2")?,0.0,r"$") == "expected 1 actual 2"
+    assert clip("İş😀 and more",4) == "İş... (17 bytes)"
+}

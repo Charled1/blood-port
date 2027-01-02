@@ -6,6 +6,7 @@ build/
 *.jar
 local/
 recording.json
+differences.jsonl
 *.h
 *.pdb
 .mutations_*/

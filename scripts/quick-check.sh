@@ -69,6 +69,17 @@ expect 2 stub error
 expect 3 invalid error
 expect 4 unsafe error
 
+echo '== reports are short and name the cause'
+port other 's/{ 1295 }/{ 1299 }/' 1,6p; changed other
+port gone '' 1,6p; sed -i 's/node\.mjs/gone.mjs/' "$work/gone/manifest.json"
+port typo '' 1,6p; sed -i 's/"tolerance"/"tolerence"/' "$work/typo/manifest.json"
+port text '' 1,1p; echo '{"function":oops}' >> "$work/text/cases.jsonl"
+ask record "$(unit other)" compare "$(unit other)" record "$(unit gone)" record "$(unit typo)" record "$(unit text)"
+expect 2 'expected 1295 actual 1299' error
+expect 3 'Cannot find module' error
+expect 4 tolerence error
+expect 5 'cases.jsonl line 2' error
+
 if [ -n "${PORT_NDK_CC:-}" ]; then
     echo '== Android library'
     ask android_build "$(unit right)"

@@ -1,6 +1,6 @@
 namespace port;
 
-@derive(std.Json)
+@derive(std.Json) @std.Json(deny_unknown_fields)
 struct Generator { function: str, fields: std.json.Value }
 
 @derive(Copy)
@@ -147,6 +147,25 @@ fn generate(v: std.json.Value, prev: std.json.Value, mut r: Stream, depth: u64) 
     .List { items: move items }
 }
 
+/// A misspelt setting would quietly fall back to a default and test less than it seems to.
+fn vet(v: std.json.Value, place: str) fails { Stop } {
+    let .Object { keys, values } = v else { fail Stop { why: "generator $place must be an object" } }
+    for i in 0..keys.len() {
+        let k = keys[i]
+        let known = for name in ["type","min","max","log","minLength","maxLength","thresholds","like","item","fields","values"] { if name == k { break true } } else { false }
+        if !known { fail Stop { why: "unknown generator setting $k in $place" } }
+        let whole = label(v,"type") == "int"
+        if (k == "min" || k == "max") && (whole && values[i].as_i64() is .None || values[i].as_f64() is .None) { fail Stop { why: "generator $place needs ${if whole { "a whole number" } else { "a number" }} for $k" } }
+        if k == "item" { vet(values[i],"$place.item")? }
+        if k == "fields" { vet_fields(values[i],place)? }
+    }
+}
+
+fn vet_fields(v: std.json.Value, place: str) fails { Stop } {
+    let .Object { keys, values } = v else { fail Stop { why: "generator $place needs fields as an object" } }
+    for i in 0..keys.len() { vet(values[i],"$place.${keys[i]}")? }
+}
+
 fn fuzz(m: Manifest, mut report: str) -> str fails { Stop } {
     if m.samples < 300 || m.samples > 3000 || m.seed == 0 || m.seed >= 2147483647 { fail Stop { why: "require 300..3000 samples and seed 1..2147483646" } }
     let r = Stream { state: m.seed, index: 0, budget: 0 }
@@ -158,6 +177,7 @@ fn fuzz(m: Manifest, mut report: str) -> str fails { Stop } {
             if g.function != name { continue }
             hits += 1
             if !g.fields.is_object() || g.fields.len() == 0 { fail Stop { why: "empty generator for $name" } }
+            vet_fields(g.fields,name)?
             for i in 0..m.samples {
                 r.index = i
                 r.budget = 20000
@@ -201,4 +221,13 @@ test "numbers reach both ends and their thresholds" {
         if x.floor() == x { whole += 1 }
     }
     assert low > 0 && high > 0 && mark > 0 && whole > 20
+}
+
+test "a misspelt generator setting is refused" {
+    let good = std.json.Value.parse(r#"{"n":{"type":"list","maxLength":3,"item":{"type":"int","max":9}}}"#)?
+    vet_fields(good,"f")?
+    for (text,want) in [(r#"{"n":{"type":"int","Max":9}}"#,"unknown generator setting Max in f.n"),(r#"{"n":{"type":"int","max":9.5}}"#,"generator f.n needs a whole number for max")] {
+        let said = try { vet_fields(std.json.Value.parse(text)?,"f")?; "" } catch { Stop { why } => why, std.json.Bad { .. } => "bad" }
+        assert said == want
+    }
 }

@@ -8,6 +8,38 @@ fn raw(s: str) -> std.bytes.Bytes {
     b
 }
 
+/// The start of a long text, with its full size. Answers go to an agent that pays for every word.
+fn clip(s: str, most: u64) -> str {
+    if s.len() <= most { return s.clone() }
+    let end = most
+    while end > 0 && !std.text.is_char_boundary(s,end) { end -= 1 }
+    "${s[0..end]}... (${s.len()} bytes)"
+}
+
+fn explain(b: std.json.Bad) -> str {
+    let place = if b.field is .Some(f) { " in $f" } else { "" }
+    "wanted ${b.expected}$place, found ${std.text.replace(std.text.show(b.found),"Token.","")} at byte ${b.at}"
+}
+
+fn value(line: str, what: str) -> std.json.Value fails { Stop } {
+    std.json.Value.parse(line) catch { std.json.Bad { at, field, expected, found } => fail Stop { why: "$what is not valid JSON: ${explain(std.json.Bad { at, field, expected, found })}: ${clip(line,200)}" } }
+}
+
+/// Runs one failing case again, this time keeping what the program wrote to stderr.
+fn complaint(dir: str, argv: Vec<str>, row: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(argv[0])
+    for i in 1..argv.len() { std.sys.arg(mut cmd,argv[i]) }
+    cmd.cwd = dir.clone()
+    cmd.timeout_ns = 60000000000
+    try {
+        let child = std.sys.spawn_io(cmd,std.sys.SpawnOptions.piped())?
+        let early = try { child.write_all(raw("$row\n").view_of())?; "" } catch { std.sys.IoError { .. } => " It stopped before reading its input." }
+        let out = child.close()?
+        let said = std.text.trim(out.stderr)
+        if said == "" { "It wrote nothing to stderr.$early" } else { "It said: ${clip(said,400)}" }
+    } catch { std.sys.IoError { kind, .. } => "It could not be run again: $kind." }
+}
+
 fn digest(s: str) -> str { std.enc.hex_32(std.crypto.sha256(raw(s).view_of())) }
 
 fn invoke(dir: str, argv: Vec<str>, input: str, limit_ms: u64 = 60000) -> str needs { std.sys.Process, std.sys.Env } fails { Stop, std.sys.IoError } {
@@ -33,7 +65,7 @@ fn invoke(dir: str, argv: Vec<str>, input: str, limit_ms: u64 = 60000) -> str ne
         if out.timed_out || out.truncated { fail Stop { why: "timeout or compiler output limit" } }
         if !(out.status is .Code(0)) {
             let detail = std.sys.decode_utf8_lossy(out.stderr)
-            fail Stop { why: "command failed: $detail" }
+            fail Stop { why: "command failed: ${clip(detail,3000)}" }
         }
         return std.sys.decode_utf8_lossy(out.stdout)
     }
