@@ -11,3 +11,4 @@
 {"function":"sanitizeGuardLimits","args":[{"stepLimit":{"$float":"NaN"},"subagentMaxDepth":{"$float":"Infinity"},"subagentMaxParallel":{"$float":"-Infinity"},"loopContinueTimeoutSec":{"$float":"-0"}}]}
 {"function":"sanitizeGuardLimits","args":[{"stepLimit":67.4,"read":{"shapeLimit":3},"rows":[{"text":"İş 😀","amount":null}]}]}
 {"function":"sanitizeGuardLimits","args":[{"phone":{"toolTurnLimit":1},"outward":{"toolWindowLimit":7,"shapeLimit":1},"write":{"shapeLimit":3,"similarLimit":1},"read":{"shapeLimit":2,"similarLimit":4},"subagentMaxDepth":6}]}
+{"function":"sanitizeGuardLimits","args":[{"loopContinueTimeoutSec":400}]}

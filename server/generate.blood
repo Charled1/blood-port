@@ -32,6 +32,18 @@ fn decimal(v: std.json.Value, mut r: Stream) -> f64 fails { Stop } {
     a + (b-a)*t
 }
 
+/// Values where limits tend to go wrong: both ends, their neighbours, zero, one, and each listed threshold.
+fn edges(v: std.json.Value, a: f64, b: f64, step: f64) -> Vec<f64> {
+    let wanted: Vec<f64> = [a,b,a+step,b-step,0.0,1.0,-1.0]
+    let marks = get(v,"thresholds")
+    for i in 0..marks.len() {
+        if marks.at_view(i) is .Some(mark) && mark.as_f64() is .Some(x) { for t in [x,x-step,x+step] { wanted.push(t) } }
+    }
+    let out: Vec<f64> = Vec.new()
+    for x in wanted { if x >= a && x <= b { out.push(x) } }
+    out
+}
+
 fn count(v: std.json.Value, mut r: Stream) -> u64 fails { Stop } {
     let lo = get(v,"minLength").as_u64().unwrap_or(0)
     let hi = get(v,"maxLength").as_u64().unwrap_or(64)
@@ -87,10 +99,26 @@ fn generate(v: std.json.Value, prev: std.json.Value, mut r: Stream, depth: u64) 
         let a = get(v,"min").as_i64().unwrap_or(0)
         let b = get(v,"max").as_i64().unwrap_or(255)
         if b < a || a < -2147483648 || b > 2147483647 { fail Stop { why: "invalid i32 range" } }
+        if next(mut r)%4 == 0 {
+            let near = edges(v,a.to_f64(),b.to_f64(),1.0)
+            return std.json.Value.from_i64(near[next(mut r)%near.len()].to_i64())
+        }
         let n = (next(mut r)*2147483647 + next(mut r)) % (b-a+1).to_u64()
         return std.json.Value.from_i64(a+n.to_i64())
     }
-    if kind == "f64" { return std.json.Value.from_f64(decimal(v,mut r)?) }
+    if kind == "f64" {
+        let x = decimal(v,mut r)?
+        let a = get(v,"min").as_f64().unwrap_or(0.0)
+        let b = get(v,"max").as_f64().unwrap_or(1.0)
+        let turn = next(mut r)%8
+        if turn < 2 {
+            let near = edges(v,a,b,0.01)
+            return std.json.Value.from_f64(near[next(mut r)%near.len()])
+        }
+        // Whole numbers and halves, where rounding and limits meet.
+        let round = if turn == 2 { x.floor() } else if turn == 3 { x.floor() + 0.5 } else { x }
+        return std.json.Value.from_f64(if round >= a && round <= b { round } else { x })
+    }
     if kind == "object" { return fields(get(v,"fields"),"",mut r,depth)? }
     let item = get(v,"item")
     if kind == "nullable" {
@@ -153,4 +181,24 @@ test "independent draws, deterministic replay and shared length" {
     assert a.encode() == fields(spec,"f",mut s,0)?.encode()
     assert get(a,"h").len() == 4
     assert get(a,"x").len() == 4
+}
+
+test "numbers reach both ends and their thresholds" {
+    let spec = std.json.Value.parse(r#"{"n":{"type":"int","min":0,"max":900,"thresholds":[500]},"x":{"type":"f64","min":-5,"max":5}}"#)?
+    let r = Stream { state: 1729, index: 0, budget: 20000 }
+    let low = 0u64
+    let high = 0u64
+    let mark = 0u64
+    let whole = 0u64
+    for _ in 0..300 {
+        let row = fields(spec,"f",mut r,0)?
+        let n = get(row,"n").as_i64().unwrap_or(-1)
+        if n == 0 { low += 1 }
+        if n == 900 { high += 1 }
+        if n >= 499 && n <= 501 { mark += 1 }
+        let x = get(row,"x").as_f64().unwrap_or(9.0)
+        assert x >= -5.0 && x <= 5.0
+        if x.floor() == x { whole += 1 }
+    }
+    assert low > 0 && high > 0 && mark > 0 && whole > 20
 }
