@@ -11,7 +11,7 @@ It works with any original that can read JSON lines and answer in JSON lines. Ru
 A few passing cases prove little: the first version of this tool called five of six wrong ports finished. So the gate now also
 
 - generates at least 300 cases for every function from a fixed seed, with both ends of each number range and short lists among them, and 3000 when the code takes text, built from the pieces you name;
-- plants small faults in the port (`<` for `<=`, a number one higher or lower, another operator, a dropped condition) and checks that the cases catch each one. A fault that survives blocks the gate until you add a better case, or write down why it changes nothing;
+- plants small faults in the port (`<` for `<=`, a number one higher or lower, another operator, a dropped condition, a missing line) and checks that the cases catch each one. A fault that survives blocks the gate until you add a better case, or write down why it changes nothing;
 - names the lines and files where it had no fault to try, so you can check those by hand.
 
 It is still testing, not proof. It knows the inputs it tried and the faults it can think of.

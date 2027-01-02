@@ -73,6 +73,12 @@ sed -i 1d "$work/grow/cases.jsonl"
 ask record "$(unit grow)" gate "$(unit grow)"
 expect 2 unfinished error
 
+echo '== a line that no case needs is refused'
+port idle 's/^    let sum = price \* count$/    let sum = price * count\n    sum = sum.clone()/' 1,6p; changed idle
+ask record "$(unit idle)" gate "$(unit idle)"
+expect 1 Recorded ok
+expect 2 'the whole line removed' error
+
 echo '== unsafe and unfinished work is refused'
 ask new_port '{"unit":"draft","source":"shipping.mjs","functions":["shipping"],"types":"object"}' \
     gate '{"unit":"draft"}' record '{"unit":"../shipping"}' survey '{"path":"../work"}'

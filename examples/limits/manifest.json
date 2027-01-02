@@ -261,6 +261,10 @@
   "mutation_seconds": 600,
   "equivalent": [
     {
+      "id": "b51ac263f9d361c3",
+      "reason": "same behaviour because a number read from JSON is always finite here. Only the exported steps function can pass anything else, and no case calls it."
+    },
+    {
       "id": "2198de99a2c59f221a1f35c9dc43400e29a3cbf625af8e152ea7bb95e1ab4d47",
       "reason": "same behaviour because a number equal to low converts to low on the last line."
     },
