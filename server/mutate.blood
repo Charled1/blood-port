@@ -142,6 +142,38 @@ fn mutable_lines(lines: Vec<str>) -> Vec<bool> {
     out
 }
 
+/// A line that stands on its own as a statement, so the code may still build without it. Bindings are left out,
+/// because what follows needs them, and so is a line that only opens, closes or continues something.
+fn statement(line: str) -> bool {
+    let s = std.text.trim(line)
+    if s == "" || line.byte(0) != 32 || std.text.ends_with(s,",") { return false }
+    for start in ["let ","}",")","]",".","fn ","pub ","&&","||"] { if std.text.starts_with(s,start) { return false } }
+    let code = code_bytes(line)
+    let open = 0i64
+    let acts = false
+    for word in ["return","break","continue"] { if std.text.starts_with(s,word) { acts = true } }
+    for i in 0..line.len() {
+        if !code[i] { continue }
+        let b = line.byte(i)
+        if b == 40 || b == 91 || b == 123 { open += 1 }
+        if b == 41 || b == 93 || b == 125 { open -= 1 }
+        if open < 0 { return false }
+        if b == 40 || b == 61 || b == 123 { acts = true }
+    }
+    open == 0 && acts
+}
+
+/// Takes out one statement at a time.
+fn removed(mut edits: Vec<Edit>, lines: Vec<str>, allowed: Vec<bool>) {
+    let fields = false
+    for i in 0..lines.len() {
+        let line = lines[i]
+        for start in ["struct ","enum ","pub struct ","pub enum "] { if std.text.starts_with(line,start) { fields = true } }
+        if allowed[i] && !fields && statement(line) { edits.push(Edit { line: i, before: line.clone(), after: "" }) }
+        if fields && line != "" && line.byte(0) != 32 && std.text.ends_with(std.text.trim(line),"}") { fields = false }
+    }
+}
+
 /// Round-robin across operator families before trying more edits in a family.
 fn candidates(lines: Vec<str>) -> Vec<Edit> {
     let rules = [
@@ -152,7 +184,7 @@ fn candidates(lines: Vec<str>) -> Vec<Edit> {
         (" << "," >> "), (" >> "," << "), ("true","false"), ("false","true")
     ]
     let buckets: Vec<Vec<Edit>> = Vec.new()
-    for _ in 0..rules.len()+3 { buckets.push(Vec.new()) }
+    for _ in 0..rules.len()+4 { buckets.push(Vec.new()) }
     let allowed = mutable_lines(lines)
     for i in 0..lines.len() {
         if !allowed[i] { continue }
@@ -166,6 +198,7 @@ fn candidates(lines: Vec<str>) -> Vec<Edit> {
         operators(mut buckets[rules.len()+1],i,line,code)
         dropped(mut buckets[rules.len()+2],i,line)
     }
+    removed(mut buckets[rules.len()+3],lines,allowed)
     let edits: Vec<Edit> = Vec.new()
     let i = 0u64
     loop {
@@ -267,6 +300,7 @@ fn changed(e: Edit) -> str {
 
 /// Only the part of a line that an edit changes, with the word before it.
 fn essence(e: Edit) -> str {
+    if e.after == "" { return "the whole line removed" }
     let a = e.before
     let b = e.after
     let from = 0u64
@@ -429,7 +463,8 @@ fn record_score(mut score: Score, status: str, e: Edit, m: Manifest) fails { Sto
     let change = changed(e)
     if status == "noncompiling" {
         score.invalid += 1
-        score.refused_lines.push(e.line+1)
+        // Much code needs all its lines. Without one it cannot be built, and that says nothing about the cases.
+        if e.after != "" { score.refused_lines.push(e.line+1) }
         return
     }
     score.ran += 1
@@ -529,7 +564,7 @@ fn mutate(work: str, dir: str, m: Manifest, suites: Vec<Suite>, sample: bool) ->
     let left = limit-score.ran-score.invalid
     if score.left.len() > 0 { score.details.push("\nNo case notices these edits. Add a case for each, or explain it in equivalent:${survivors(score.left)}") }
     if score.explained != "" { score.details.push("\nNo case notices these, accepted on your word:${score.explained}") }
-    if score.invalid > 0 { score.details.push("\n${score.invalid} did not compile, at lines ${ranges(unique(score.refused_lines))}") }
+    if score.refused_lines.len() > 0 { score.details.push("\n${score.refused_lines.len()} did not compile, at lines ${ranges(unique(score.refused_lines))}") }
     if !sample {
         let missed = unchecked(lines,score.tried)
         if missed.len() > 0 { score.details.push("\nNo fault tried at lines ${ranges(missed)}. Check these by hand") }
@@ -575,6 +610,16 @@ test "a limit is tried on both sides" {
     assert !std.text.contains(all,"5001")
     for s in ["if x < 8 && y > 1 { return 7 }","if x <= 9 && y > 1 { return 7 }","if y > 1 { return 7 }","if x <= 8 && y > 2 { return 7 }"] { assert std.text.contains(all,"\n$s\n") }
     for s in ["if a < -1 || 10 > b { return 1_000 }","if a < 0 || 9 > b { return 1_000 }","if a < 0 || 10 > b { return 999 }"] { assert std.text.contains(all,"\n$s\n") }
+}
+
+test "a statement is taken out, a binding or half a block is not" {
+    for s in ["    s.word.clear()","    i += 1","    if a { b = 1; continue }","    return 0","    for x in xs { total += x }"] { assert statement(s) }
+    for s in ["    let n = f(x)","    if a {","    } else {","    n","    .Some(x) => f(x),","fn f() { g() }","    name: f(x),",""] { assert !statement(s) }
+    let lines: Vec<str> = ["struct P { a: i64 }","enum Q {","    A { x: i64 }","}","fn f(x: i64) -> i64 {","    let n = x","    bump(mut n)","    n","}"]
+    let gone: Vec<Edit> = Vec.new()
+    for e in candidates(lines) { if e.after == "" { gone.push(e.clone()) } }
+    assert gone.len() == 1 && gone[0].line == 6
+    assert essence(gone[0]) == "the whole line removed"
 }
 
 test "every operator on a line is tried and text is left alone" {
